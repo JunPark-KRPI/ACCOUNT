@@ -1,6 +1,6 @@
 // 헌금번호 조회: 이름 또는 번호로 찾고, 고르면 그 성도의 정보와 헌금내역을 보여 준다 (요구 8)
-let h, won, sb, fail;
-export function setupLookup(deps) { ({ h, won, sb, fail } = deps); }
+let h, won, sb, fail, toast, can;
+export function setupLookup(deps) { ({ h, won, sb, fail, toast, can } = deps); }
 
 const CH = { online: '온라인', cash: '현금' };
 
@@ -72,7 +72,53 @@ export async function renderLookup(root) {
       rows.length >= 1000 ? h('p', { class: 'muted' }, '최근 1,000건까지만 보여 줍니다.') : null));
   }
 
-  root.append(h('section', { class: 'card' },
+  // ---------- 새 헌금번호 등록 (헌금번호, 이름, 구역, 소속) ----------
+  let addCard = null;
+  if (can('admin', 'clerk')) {
+    const f = {
+      no: h('input', { type: 'number', min: '1', step: '1', id: 'new-no', inputmode: 'numeric', required: true }),
+      name: h('input', { type: 'text', id: 'new-name', required: true }),
+      zone: h('input', { type: 'text', id: 'new-zone' }),
+      aff: h('input', { type: 'text', id: 'new-aff', list: 'aff-list' }),
+    };
+    const { data: affs } = await sb.from('members').select('affiliation').limit(5000);
+    const affList = h('datalist', { id: 'aff-list' },
+      [...new Set((affs || []).map((a) => a.affiliation).filter(Boolean))].sort().map((a) => h('option', { value: a })));
+    const msg = h('p', { class: 'muted' });
+    const nextNo = h('button', { type: 'button', class: 'small secondary' }, '빈 번호 찾기');
+    nextNo.addEventListener('click', async () => {
+      const { data, error: e } = await sb.from('members').select('offering_no').order('offering_no').limit(5000);
+      if (e) return fail(e);
+      const used = new Set(data.map((d) => d.offering_no));
+      let n = 1; while (used.has(n)) n++;
+      f.no.value = String(n); f.name.focus();
+    });
+    const form = h('form', { class: 'row', id: 'new-member' },
+      h('label', {}, '헌금번호 *', f.no), h('label', {}, '이름 *', f.name),
+      h('label', {}, '구역', f.zone), h('label', {}, '소속', f.aff),
+      h('button', { type: 'submit' }, '등록'));
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const no = Number(f.no.value), name = f.name.value.trim();
+      if (!Number.isInteger(no) || no < 1 || !name) { msg.textContent = '헌금번호와 이름은 꼭 넣어야 합니다.'; return; }
+      const { data: ex, error: e1 } = await sb.from('members').select('offering_no,name').eq('offering_no', no).limit(1);
+      if (e1) return fail(e1);
+      if (ex.length) { msg.textContent = `${no}번은 이미 ${ex[0].name} 님에게 배정돼 있습니다. 다른 번호를 넣어 주세요.`; return; }
+      const { error: e2 } = await sb.from('members').insert({
+        offering_no: no, name, zone: f.zone.value.trim() || null, affiliation: f.aff.value.trim() || null,
+      });
+      if (e2) return fail(e2);
+      msg.textContent = `${no}번 ${name} 님을 등록했습니다.`;
+      toast('등록했습니다');
+      form.reset();
+      q.value = String(no); search().catch(fail);
+    });
+    addCard = h('section', { class: 'card' },
+      h('div', { class: 'title-row' }, h('h2', {}, '새 헌금번호 등록'), nextNo),
+      form, affList, msg);
+  }
+
+  root.append(addCard || '', h('section', { class: 'card' },
     h('h2', {}, '헌금번호 조회'),
     h('div', { class: 'row' }, h('label', {}, '이름 또는 헌금번호', q), h('button', { onclick: () => search().catch(fail) }, '조회')),
     h('p', { class: 'muted' }, '목록에서 성도를 누르면 헌금내역이 아래에 나옵니다.'),

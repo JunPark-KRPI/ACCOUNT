@@ -170,7 +170,7 @@ async function renderUsers(root) {
 
 setupReports({ h, won, sb });
 setupUpload({ h, won, sb, toast, fail, readSheetRows });
-setupLookup({ h, won, sb, fail });
+setupLookup({ h, won, sb, fail, toast, can });
 setupCount({ h, won, sb, toast, fail, can });
 setupSms({ h, sb, toast, fail });
 sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT') show('login'); });

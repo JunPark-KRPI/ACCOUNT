@@ -31,7 +31,8 @@ const demo = {
   yearlyTotals: F.yearlyTotals, campaigns: F.campaigns,
 };
 
-const html = read('web/index.html');
+const logo = 'data:image/png;base64,' + readFileSync(new URL('../web/img/logo.png', import.meta.url)).toString('base64');
+const html = read('web/index.html').replaceAll('src="img/logo.png"', `src="${logo}"`);
 const body = html.slice(html.indexOf('<body>') + 6, html.indexOf('<script type="module"'));
 const css = read('web/css/style.css') + `
 .preview-bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 8px max(16px, 5vw);
