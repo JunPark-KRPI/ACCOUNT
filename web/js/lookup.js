@@ -23,11 +23,11 @@ export async function renderLookup(root) {
     if (e) return fail(e);
     if (!data.length) return list.replaceChildren(h('p', { class: 'muted' }, '검색 결과가 없습니다.'));
     list.replaceChildren(h('table', { class: 'pick' },
-      h('tr', {}, ['헌금번호', '이름', '구역', '소속', '전화번호'].map((t) => h('th', {}, t))),
+      h('tr', {}, ['헌금번호', '이름', '구역', '소속'].map((t) => h('th', {}, t))),
       data.map((m) => {
         const tr = h('tr', { tabindex: '0' },
           h('td', { class: 'num' }, m.offering_no ?? '-'), h('td', {}, m.name),
-          h('td', {}, m.zone || '-'), h('td', {}, m.affiliation || '-'), h('td', {}, m.phone || '-'));
+          h('td', {}, m.zone || '-'), h('td', {}, m.affiliation || '-'));
         const pick = () => {
           list.querySelectorAll('tr.on').forEach((x) => x.classList.remove('on'));
           tr.classList.add('on');

@@ -122,6 +122,24 @@ alter table public.members add column if not exists zone text;        -- 구역
 alter table public.members add column if not exists affiliation text; -- 소속 (어머니회, 청년회 등)
 
 -- ---------------------------------------------------------------------
+-- 3-1. 성도주소록 (이름·전화번호). 전화번호는 개인정보라 관리자·집계부만 본다.
+--   offering_no: 헌금번호 명단과 이름(+소속)으로 맞춘 번호. 못 맞췄으면 비어 있다.
+--   데이터는 PC 폴더의 directory_insert.sql 로 넣는다 (GitHub 에 올리지 않음)
+-- ---------------------------------------------------------------------
+create table if not exists public.directory (
+  id          serial primary key,
+  name        text not null,
+  birth_year  int,
+  phone       text,
+  affiliation text,
+  offering_no int,
+  source      text,           -- 예: '2026 성도주소록'
+  updated_at  timestamptz not null default now()
+);
+create index if not exists directory_name_idx on public.directory (name);
+create index if not exists directory_no_idx on public.directory (offering_no);
+
+-- ---------------------------------------------------------------------
 -- 4. 업로드 묶음 (파일 1개 = 1행)
 -- ---------------------------------------------------------------------
 create table if not exists public.uploads (
@@ -367,6 +385,7 @@ alter table public.yearly_totals enable row level security;
 alter table public.expenses      enable row level security;
 alter table public.audit_log     enable row level security;
 alter table public.access_log    enable row level security;
+alter table public.directory     enable row level security;
 alter table public.cash_counts   enable row level security;
 alter table public.app_settings  enable row level security;
 
@@ -404,6 +423,9 @@ create policy offerings_read  on public.offerings for select using (public.has_r
 create policy offerings_write on public.offerings for all using (public.has_role('admin','clerk')) with check (public.has_role('admin','clerk'));
 
 create policy uploads_read  on public.uploads for select using (public.has_role('admin','clerk'));
+
+-- 성도주소록(전화번호): 관리자·집계부만
+create policy directory_all on public.directory for all using (public.has_role('admin','clerk')) with check (public.has_role('admin','clerk'));
 create policy uploads_write on public.uploads for all
   using (
     (kind in ('online','cash','members') and public.has_role('admin','clerk'))

@@ -25,7 +25,7 @@ button.small { padding: 4px 10px; font-size: 13px; }
 button:disabled { opacity: .5; cursor: default; }
 .error { color: var(--danger); min-height: 1.5em; margin: 8px 0 0; }
 .muted { color: var(--muted); font-size: 13px; }
-.topbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 10px 16px; background: var(--card); border-bottom: 1px solid var(--line); }
+.topbar { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 10px 16px; background: var(--card); border-bottom: 1px solid var(--line); }
 #tabs { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; }
 #tabs button { background: transparent; color: var(--text); }
 #tabs button.active { background: var(--head); font-weight: 700; }
@@ -1367,11 +1367,11 @@ async function renderLookup(root) {
     if (e) return fail(e);
     if (!data.length) return list.replaceChildren(h('p', { class: 'muted' }, '검색 결과가 없습니다.'));
     list.replaceChildren(h('table', { class: 'pick' },
-      h('tr', {}, ['헌금번호', '이름', '구역', '소속', '전화번호'].map((t) => h('th', {}, t))),
+      h('tr', {}, ['헌금번호', '이름', '구역', '소속'].map((t) => h('th', {}, t))),
       data.map((m) => {
         const tr = h('tr', { tabindex: '0' },
           h('td', { class: 'num' }, m.offering_no ?? '-'), h('td', {}, m.name),
-          h('td', {}, m.zone || '-'), h('td', {}, m.affiliation || '-'), h('td', {}, m.phone || '-'));
+          h('td', {}, m.zone || '-'), h('td', {}, m.affiliation || '-'));
         const pick = () => {
           list.querySelectorAll('tr.on').forEach((x) => x.classList.remove('on'));
           tr.classList.add('on');
@@ -1715,7 +1715,9 @@ const { setupSms, renderSms } = (() => {
 // 안내문자 (요구 12)
 //  - 문구 두 가지: '미기재 안내'(헌금번호가 있는데 안 적은 분) / '신규 안내'(헌금번호가 없던 분)
 //  - 문구는 기본값을 주되 자유롭게 고쳐 저장(다른 사용자와 공유)
-//  - 대상자마다 구분·헌금번호·호칭·전화번호를 직접 고칠 수 있다 (헌금번호 명단에는 전화번호가 없음)
+//  - 대상자마다 구분·헌금번호·호칭·전화번호를 직접 고칠 수 있다
+//  - 전화번호는 성도주소록(directory, 관리자·집계부만 읽음)에서 헌금번호로 찾아 채운다.
+//    헌금번호와 연결되지 않은 분은 '성도주소록 불러오기'에서 이름으로 찾는다.
 
 
 let h, sb, toast, fail;
@@ -1742,10 +1744,18 @@ async function renderSms(root) {
   const targets = [];
   let seq = 0;
   const has = (t) => targets.some((x) => (t.offering_no != null && x.offering_no === t.offering_no) || (t.offering_no == null && x.offering_no == null && x.name === t.name));
-  function add(list) {
-    let n = 0;
-    for (const t of list) if (!has(t)) { targets.push({ id: ++seq, title: '', phone: '', ...t }); n++; }
-    toast(n ? `${n}명을 추가했습니다` : '이미 목록에 있습니다');
+  async function add(list) {
+    const fresh = list.filter((t) => !has(t)).map((t) => ({ id: ++seq, title: '', phone: '', ...t }));
+    // 전화번호가 비어 있으면 성도주소록에서 헌금번호로 찾아 채운다 (주소록이 아직 없으면 그냥 넘어감)
+    const nos = [...new Set(fresh.filter((t) => !t.phone && t.offering_no != null).map((t) => t.offering_no))];
+    let filled = 0;
+    if (nos.length) {
+      const { data } = await sb.from('directory').select('offering_no,phone').in('offering_no', nos);
+      const ph = new Map((data || []).filter((d) => d.phone).map((d) => [d.offering_no, d.phone]));
+      for (const t of fresh) if (!t.phone && ph.has(t.offering_no)) { t.phone = ph.get(t.offering_no); filled++; }
+    }
+    targets.push(...fresh);
+    toast(fresh.length ? `${fresh.length}명을 추가했습니다${filled ? ` (전화번호 ${filled}명은 성도주소록에서 채움)` : ''}` : '이미 목록에 있습니다');
     draw();
   }
 
@@ -1796,11 +1806,36 @@ async function renderSms(root) {
       data.map((m) => h('tr', {},
         h('td', { class: 'num' }, m.offering_no ?? '-'), h('td', {}, m.name), h('td', {}, m.zone || '-'),
         h('td', { style: 'white-space:nowrap' },
-          h('button', { class: 'small', onclick: () => add([fromMember(m, 'old')]) }, '미기재 안내'), ' ',
-          h('button', { class: 'small secondary', onclick: () => add([fromMember(m, 'new')]) }, '신규 안내')))))
+          h('button', { class: 'small', onclick: () => add([fromMember(m, 'old')]).catch(fail) }, '미기재 안내'), ' ',
+          h('button', { class: 'small secondary', onclick: () => add([fromMember(m, 'new')]).catch(fail) }, '신규 안내')))))
       : h('p', { class: 'muted' }, '검색 결과가 없습니다.'));
   };
-  q.addEventListener('keydown', (e) => e.key === 'Enter' && search());
+  q.addEventListener('keydown', (e) => e.key === 'Enter' && search().catch(fail));
+
+  // ---------- 성도주소록 불러오기 ----------
+  const dq = h('input', { type: 'search', id: 'sms-dq', placeholder: '이름 일부' });
+  const dFound = h('div', { class: 'table-wrap compact' });
+  const fromDir = (d) => ({ kind: d.offering_no != null ? 'old' : 'new', name: d.name, offering_no: d.offering_no, title: '', phone: d.phone || '' });
+  const dirSearch = async () => {
+    const term = dq.value.trim();
+    if (!term) return dFound.replaceChildren();
+    const { data, error: e } = await sb.from('directory').select('*').ilike('name', `%${term}%`).order('name').limit(50);
+    if (e) {
+      if (/directory/.test(e.message || '')) return dFound.replaceChildren(h('p', { class: 'bad' }, '성도주소록 표가 아직 없습니다. Supabase 에서 최신 schema.sql 과 directory_insert.sql 을 실행해 주세요.'));
+      return fail(e);
+    }
+    dFound.replaceChildren(data.length ? h('table', {},
+      h('tr', {}, ['이름', '출생', '소속', '전화번호', '헌금번호', ''].map((t) => h('th', {}, t))),
+      data.map((d) => h('tr', {},
+        h('td', {}, d.name), h('td', { class: 'num' }, d.birth_year ?? '-'), h('td', {}, d.affiliation || '-'),
+        h('td', { style: 'white-space:nowrap' }, d.phone || '-'),
+        h('td', { class: 'num' }, d.offering_no ?? h('span', { class: 'muted' }, '없음')),
+        h('td', { style: 'white-space:nowrap' },
+          h('button', { class: 'small', onclick: () => add([{ ...fromDir(d), kind: 'old' }]).catch(fail) }, '미기재 안내'), ' ',
+          h('button', { class: 'small secondary', onclick: () => add([{ ...fromDir(d), kind: 'new' }]).catch(fail) }, '신규 안내')))))
+      : h('p', { class: 'muted' }, '성도주소록에 그 이름이 없습니다.'));
+  };
+  dq.addEventListener('keydown', (e) => e.key === 'Enter' && dirSearch().catch(fail));
 
   const week = h('input', { type: 'date', value: lastSunday(today()) });
   const loadMissing = async () => {
@@ -1818,7 +1853,7 @@ async function renderSms(root) {
     // 번호를 찾은 분 = 미기재 안내, 명단에서 못 찾은 분 = 신규 안내 (번호는 새로 정해 적어 넣음)
     const newcomers = [...new Set(rows.filter((r) => r.offering_no == null).map((r) => r.donor_name).filter(Boolean))]
       .map((name) => ({ kind: 'new', name, offering_no: null }));
-    add([...ms.map((m) => fromMember(m, 'old')), ...newcomers]);
+    await add([...ms.map((m) => fromMember(m, 'old')), ...newcomers]);
   };
   const addBlank = () => { targets.push({ id: ++seq, kind: 'new', name: '', offering_no: null, title: '', phone: '' }); draw(); };
 
@@ -1890,10 +1925,14 @@ async function renderSms(root) {
           h('label', {}, '집계 주일', week),
           h('button', { class: 'secondary', onclick: () => loadMissing().catch(fail) }, '헌금번호 미기재 입금자 불러오기')),
         h('p', { class: 'muted' }, '업로드한 온라인 내역에서 번호를 적지 않은 입금자를 불러옵니다. 명단에서 이름으로 번호를 찾은 분은 "미기재 안내", 못 찾은 분은 "신규 안내"로 들어갑니다.'),
-        h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'small secondary', onclick: addBlank }, '+ 직접 입력'))),
+        h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'small secondary', onclick: addBlank }, '+ 직접 입력')),
+        h('h3', { style: 'margin:18px 0 6px' }, '성도주소록 불러오기'),
+        h('p', { class: 'muted', style: 'margin-top:0' }, '헌금번호와 연결되지 않은 분(명단에 이름이 없거나 같은 이름이 여럿인 분)은 여기서 이름으로 찾아 전화번호를 함께 넣으세요. 출생연도·소속으로 같은 이름을 구분할 수 있습니다.'),
+        h('div', { class: 'row' }, h('label', {}, '이름', dq), h('button', { class: 'secondary', onclick: () => dirSearch().catch(fail) }, '주소록 검색')),
+        dFound),
       h('section', { class: 'card' },
         h('h2', {}, '보낼 대상'),
-        h('p', { class: 'muted' }, '헌금번호 명단에는 전화번호가 없으니 여기에서 직접 적어 주세요. 신규 안내는 새로 정한 헌금번호를 적으면 문구에 들어갑니다. (여기 적은 전화번호는 저장되지 않습니다)'),
+        h('p', { class: 'muted' }, '전화번호는 성도주소록에 있으면 자동으로 채워지고, 없으면 직접 적어 주세요. 신규 안내는 새로 정한 헌금번호를 적으면 문구에 들어갑니다. (여기서 고친 내용은 저장되지 않습니다)'),
         titleList, list)),
     h('section', { class: 'card', style: 'margin-top:16px' },
       h('h2', {}, '문자 내용'),
@@ -2044,10 +2083,18 @@ const db = {
   ],
   categories: DEMO.categories.map((c) => ({ ...c, active: true })),
   members: [
-    { id: 1, offering_no: 23, name: '홍길동', gender: 'M', phone: '010-0000-0123', zone: '15', affiliation: '청년회' },
-    { id: 2, offering_no: 45, name: '김은혜', gender: 'F', phone: '010-0000-0045' },
-    { id: 3, offering_no: 7, name: '이믿음', gender: 'F', phone: '010-0000-0007' },
+    { id: 1, offering_no: 23, name: '홍길동', gender: 'M', zone: '15', affiliation: '청년회' },
+    { id: 2, offering_no: 45, name: '김은혜', gender: 'F' },
+    { id: 3, offering_no: 7, name: '이믿음', gender: 'F' },
     { id: 4, offering_no: null, name: '박소망', gender: 'M', phone: null },
+  ],
+  // 가상 성도주소록 (실제 인물 아님)
+  directory: [
+    { id: 1, name: '홍길동', birth_year: 1980, phone: '010-0000-0123', affiliation: '청년회', offering_no: 23, source: '예시' },
+    { id: 2, name: '김은혜', birth_year: 1975, phone: '010-0000-0045', affiliation: '어머니회', offering_no: 45, source: '예시' },
+    { id: 3, name: '최새벽', birth_year: 1992, phone: '010-0000-1001', affiliation: '청년회', offering_no: null, source: '예시' },
+    { id: 4, name: '최새벽', birth_year: 1958, phone: '010-0000-1002', affiliation: '은빛장년회', offering_no: null, source: '예시' },
+    { id: 5, name: '정나눔', birth_year: 1969, phone: '010-0000-1003', affiliation: '봉사회', offering_no: null, source: '예시' },
   ],
   uploads: [],
   offerings: [],

@@ -9,10 +9,18 @@ const db = {
   ],
   categories: DEMO.categories.map((c) => ({ ...c, active: true })),
   members: [
-    { id: 1, offering_no: 23, name: '홍길동', gender: 'M', phone: '010-0000-0123', zone: '15', affiliation: '청년회' },
-    { id: 2, offering_no: 45, name: '김은혜', gender: 'F', phone: '010-0000-0045' },
-    { id: 3, offering_no: 7, name: '이믿음', gender: 'F', phone: '010-0000-0007' },
+    { id: 1, offering_no: 23, name: '홍길동', gender: 'M', zone: '15', affiliation: '청년회' },
+    { id: 2, offering_no: 45, name: '김은혜', gender: 'F' },
+    { id: 3, offering_no: 7, name: '이믿음', gender: 'F' },
     { id: 4, offering_no: null, name: '박소망', gender: 'M', phone: null },
+  ],
+  // 가상 성도주소록 (실제 인물 아님)
+  directory: [
+    { id: 1, name: '홍길동', birth_year: 1980, phone: '010-0000-0123', affiliation: '청년회', offering_no: 23, source: '예시' },
+    { id: 2, name: '김은혜', birth_year: 1975, phone: '010-0000-0045', affiliation: '어머니회', offering_no: 45, source: '예시' },
+    { id: 3, name: '최새벽', birth_year: 1992, phone: '010-0000-1001', affiliation: '청년회', offering_no: null, source: '예시' },
+    { id: 4, name: '최새벽', birth_year: 1958, phone: '010-0000-1002', affiliation: '은빛장년회', offering_no: null, source: '예시' },
+    { id: 5, name: '정나눔', birth_year: 1969, phone: '010-0000-1003', affiliation: '봉사회', offering_no: null, source: '예시' },
   ],
   uploads: [],
   offerings: [],
