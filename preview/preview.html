@@ -908,10 +908,11 @@ async function loadData() {
   return { categories, sums, yearly: yearly.data, campaigns: camps.data, weeks, buildingId: id('building'), retreatId: id('retreat') };
 }
 
+// 참여인원용: 서버가 이름·금액 없이 (항목, 사람 식별 해시, 헌금일자)만 준다 → 임원도 계산 가능
 async function weekDetail(weekDate) {
-  return fetchAll(() => sb.from('offerings')
-    .select('week_date,tx_date,channel,category_id,member_id,offering_no,donor_name,amount')
-    .eq('week_date', weekDate).order('id'));
+  const { data, error } = await sb.rpc('week_participant_keys', { p_week: weekDate });
+  if (error) throw error;
+  return (data || []).map((r) => ({ week_date: weekDate, tx_date: r.d, category_id: r.category_id, donor_name: r.k }));
 }
 
 async function building(d, weekDate) {
@@ -1371,6 +1372,12 @@ async function renderLookup(root) {
   q.addEventListener('keydown', (e) => e.key === 'Enter' && search());
 
   async function showDetail(m) {
+    if (!can('admin', 'clerk')) {
+      return detail.replaceChildren(h('section', { class: 'card', style: 'margin-top:16px' },
+        h('h2', {}, `${m.offering_no ?? '-'}번 ${m.name}`),
+        h('p', { class: 'muted' }, [m.zone && `구역 ${m.zone}`, m.affiliation].filter(Boolean).join(' · ') || ''),
+        h('p', { class: 'muted' }, '성도별 헌금 내역은 관리자·집계부만 볼 수 있습니다.')));
+    }
     detail.replaceChildren(h('p', { class: 'muted' }, '헌금내역을 불러오는 중...'));
     logAccess('헌금번호 조회', `${m.offering_no ?? '번호 없음'}번 ${m.name} 헌금내역`);
     if (m.offering_no == null) return detail.replaceChildren(h('p', { class: 'muted' }, '헌금번호가 없어 내역을 찾을 수 없습니다.'));
@@ -1451,7 +1458,7 @@ async function renderLookup(root) {
   root.append(addCard || '', h('section', { class: 'card' },
     h('h2', {}, '헌금번호 조회'),
     h('div', { class: 'row' }, h('label', {}, '이름 또는 헌금번호', q), h('button', { onclick: () => search().catch(fail) }, '조회')),
-    h('p', { class: 'muted' }, '목록에서 성도를 누르면 헌금내역이 아래에 나옵니다.'),
+    h('p', { class: 'muted' }, can('admin', 'clerk') ? '목록에서 성도를 누르면 헌금내역이 아래에 나옵니다.' : '헌금번호와 이름을 찾을 수 있습니다. 헌금 내역은 관리자·집계부만 볼 수 있습니다.'),
     list),
   detail);
 }
@@ -2007,10 +2014,10 @@ function audit(table, action, oldRow, newRow) {
   const prev = DEMO.weekRows.map((r) => ({ ...r, week_date: prevWeek, amount: Math.round((r.amount * 0.9) / 100) * 100 }));
   const all = [...prev, ...DEMO.weekRows];
   all.forEach((r, i) => db.offerings.push({ id: i + 1, tx_date: r.week_date, offering_no: r.member_id, ...r }));
-  // 안내문자 예시: 11/29 주에 헌금번호를 안 적고 입금한 가상 2명 (명단에 있는 45번 김은혜, 명단에 없는 새신자)
+  // 안내문자 예시: 11/22 주(가상)에 헌금번호를 안 적고 입금한 가상 2명 (명단에 있는 45번 김은혜, 명단에 없는 새신자)
   db.offerings.push(
-    { id: 90001, week_date: DEMO.WEEK, tx_date: '2026-11-25', channel: 'online', category_id: 1, offering_no: 45, donor_name: '김은혜', amount: 100000, number_written: false },
-    { id: 90002, week_date: DEMO.WEEK, tx_date: '2026-11-26', channel: 'online', category_id: 8, offering_no: null, donor_name: '새신자(예시)', amount: 30000, number_written: false });
+    { id: 90001, week_date: '2026-11-22', tx_date: '2026-11-18', channel: 'online', category_id: 1, offering_no: 45, donor_name: '김은혜', amount: 100000, number_written: false },
+    { id: 90002, week_date: '2026-11-22', tx_date: '2026-11-19', channel: 'online', category_id: 8, offering_no: null, donor_name: '새신자(예시)', amount: 30000, number_written: false });
   // 기초값은 11/29 주까지 포함(through_date)하므로 11/22·11/29 상세 행은 연도 합계에 다시 더해지지 않는다
   for (const y of DEMO.yearlyTotals) db.yearly_totals.push({ ...y });
 }
@@ -2082,6 +2089,18 @@ function mockClient() {
   return {
     from: (t) => new Q(t),
     rpc: (fn, args) => {
+      if (fn === 'week_participant_keys') {
+        const seen = new Set(), out = [];
+        for (const o of db.offerings) {
+          if (o.week_date !== args.p_week) continue;
+          const id = o.member_id != null ? 'm' + o.member_id : o.offering_no != null ? 'n' + o.offering_no : o.donor_name ? 'x' + o.donor_name : null;
+          if (!id) continue;
+          const row = { category_id: o.category_id, k: id, d: o.tx_date || o.week_date };
+          const key = JSON.stringify(row);
+          if (!seen.has(key)) { seen.add(key); out.push(row); }
+        }
+        return Promise.resolve({ data: out, error: null });
+      }
       if (fn === 'log_access') db.access_log.push({ id: ++seq, user_id: 'u1', screen: args.p_screen, detail: args.p_detail, viewed_at: new Date().toISOString() });
       return Promise.resolve({ data: null, error: null });
     },

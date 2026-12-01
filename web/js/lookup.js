@@ -42,6 +42,12 @@ export async function renderLookup(root) {
   q.addEventListener('keydown', (e) => e.key === 'Enter' && search());
 
   async function showDetail(m) {
+    if (!can('admin', 'clerk')) {
+      return detail.replaceChildren(h('section', { class: 'card', style: 'margin-top:16px' },
+        h('h2', {}, `${m.offering_no ?? '-'}번 ${m.name}`),
+        h('p', { class: 'muted' }, [m.zone && `구역 ${m.zone}`, m.affiliation].filter(Boolean).join(' · ') || ''),
+        h('p', { class: 'muted' }, '성도별 헌금 내역은 관리자·집계부만 볼 수 있습니다.')));
+    }
     detail.replaceChildren(h('p', { class: 'muted' }, '헌금내역을 불러오는 중...'));
     logAccess('헌금번호 조회', `${m.offering_no ?? '번호 없음'}번 ${m.name} 헌금내역`);
     if (m.offering_no == null) return detail.replaceChildren(h('p', { class: 'muted' }, '헌금번호가 없어 내역을 찾을 수 없습니다.'));
@@ -122,7 +128,7 @@ export async function renderLookup(root) {
   root.append(addCard || '', h('section', { class: 'card' },
     h('h2', {}, '헌금번호 조회'),
     h('div', { class: 'row' }, h('label', {}, '이름 또는 헌금번호', q), h('button', { onclick: () => search().catch(fail) }, '조회')),
-    h('p', { class: 'muted' }, '목록에서 성도를 누르면 헌금내역이 아래에 나옵니다.'),
+    h('p', { class: 'muted' }, can('admin', 'clerk') ? '목록에서 성도를 누르면 헌금내역이 아래에 나옵니다.' : '헌금번호와 이름을 찾을 수 있습니다. 헌금 내역은 관리자·집계부만 볼 수 있습니다.'),
     list),
   detail);
 }

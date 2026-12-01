@@ -149,11 +149,26 @@ create index if not exists offerings_week_idx on public.offerings (week_date);
 create index if not exists offerings_member_idx on public.offerings (member_id);
 
 -- 주별 합계 (대시보드·보고서용). 상세 행 수천 건 대신 주×항목×구분 합계만 내려받는다.
--- security_invoker: 조회하는 사람의 권한(RLS)이 그대로 적용됨
-create or replace view public.offering_week_sums with (security_invoker = true) as
+-- 임원은 성도별 헌금 내역(offerings)은 못 보지만 이 합계는 본다: 뷰 소유자 권한으로 읽고, 역할은 where 에서 검사
+drop view if exists public.offering_week_sums;
+create view public.offering_week_sums as
   select week_date, category_id, channel, sum(amount)::bigint as amount, count(*)::int as row_count
   from public.offerings
+  where public.has_role('admin','clerk','viewer')
   group by week_date, category_id, channel;
+
+-- 참여인원 계산용: 이름·번호·금액 없이 (항목, 사람 식별값의 해시, 헌금일자)만 돌려준다
+create or replace function public.week_participant_keys(p_week date)
+returns table (category_id int, k text, d date)
+language sql stable security definer set search_path = public as $$
+  select distinct o.category_id,
+         md5(coalesce('m' || o.member_id, 'n' || o.offering_no, 'x' || trim(o.donor_name))),
+         coalesce(o.tx_date, o.week_date)
+  from public.offerings o
+  where o.week_date = p_week
+    and public.has_role('admin','clerk','viewer')
+    and coalesce(o.member_id::text, o.offering_no::text, nullif(trim(o.donor_name), '')) is not null;
+$$;
 
 -- ---------------------------------------------------------------------
 -- 6. 건축/수양관 목표·작정
@@ -361,13 +376,17 @@ create policy categories_write on public.categories for all    using (public.has
 do $$
 declare t text;
 begin
-  foreach t in array array['members','offerings','campaigns','pledges','yearly_totals','cash_counts'] loop
+  foreach t in array array['members','campaigns','pledges','yearly_totals','cash_counts'] loop
     execute format('create policy %1$s_read  on public.%1$s for select using (public.has_role(''admin'',''clerk'',''viewer''))', t);
     execute format('create policy %1$s_write on public.%1$s for all using (public.has_role(''admin'',''clerk'')) with check (public.has_role(''admin'',''clerk''))', t);
   end loop;
 end $$;
 
-create policy uploads_read  on public.uploads for select using (public.has_role('admin','clerk','viewer'));
+-- 성도별 헌금 내역: 관리자·집계부만 (임원은 대시보드·보고서의 합계만 봄)
+create policy offerings_read  on public.offerings for select using (public.has_role('admin','clerk'));
+create policy offerings_write on public.offerings for all using (public.has_role('admin','clerk')) with check (public.has_role('admin','clerk'));
+
+create policy uploads_read  on public.uploads for select using (public.has_role('admin','clerk'));
 create policy uploads_write on public.uploads for all
   using (
     (kind in ('online','cash','members') and public.has_role('admin','clerk'))
@@ -411,6 +430,9 @@ grant usage, select on all sequences in schema public to authenticated;
 grant execute on function public.my_role() to authenticated;
 grant execute on function public.has_role(variadic text[]) to authenticated;
 grant execute on function public.log_access(text, text) to authenticated;
+grant execute on function public.week_participant_keys(date) to authenticated;
+revoke execute on function public.week_participant_keys(date) from anon, public;
+revoke all on public.offering_week_sums from anon;
 revoke execute on function public.log_access(text, text) from anon, public;
 -- 기록 표는 화면에서 직접 쓰거나 지울 수 없다 (트리거와 log_access 만 쓴다)
 revoke insert, update, delete on public.audit_log, public.access_log from authenticated;

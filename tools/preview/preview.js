@@ -56,10 +56,10 @@ function audit(table, action, oldRow, newRow) {
   const prev = DEMO.weekRows.map((r) => ({ ...r, week_date: prevWeek, amount: Math.round((r.amount * 0.9) / 100) * 100 }));
   const all = [...prev, ...DEMO.weekRows];
   all.forEach((r, i) => db.offerings.push({ id: i + 1, tx_date: r.week_date, offering_no: r.member_id, ...r }));
-  // 안내문자 예시: 11/29 주에 헌금번호를 안 적고 입금한 가상 2명 (명단에 있는 45번 김은혜, 명단에 없는 새신자)
+  // 안내문자 예시: 11/22 주(가상)에 헌금번호를 안 적고 입금한 가상 2명 (명단에 있는 45번 김은혜, 명단에 없는 새신자)
   db.offerings.push(
-    { id: 90001, week_date: DEMO.WEEK, tx_date: '2026-11-25', channel: 'online', category_id: 1, offering_no: 45, donor_name: '김은혜', amount: 100000, number_written: false },
-    { id: 90002, week_date: DEMO.WEEK, tx_date: '2026-11-26', channel: 'online', category_id: 8, offering_no: null, donor_name: '새신자(예시)', amount: 30000, number_written: false });
+    { id: 90001, week_date: '2026-11-22', tx_date: '2026-11-18', channel: 'online', category_id: 1, offering_no: 45, donor_name: '김은혜', amount: 100000, number_written: false },
+    { id: 90002, week_date: '2026-11-22', tx_date: '2026-11-19', channel: 'online', category_id: 8, offering_no: null, donor_name: '새신자(예시)', amount: 30000, number_written: false });
   // 기초값은 11/29 주까지 포함(through_date)하므로 11/22·11/29 상세 행은 연도 합계에 다시 더해지지 않는다
   for (const y of DEMO.yearlyTotals) db.yearly_totals.push({ ...y });
 }
@@ -131,6 +131,18 @@ function mockClient() {
   return {
     from: (t) => new Q(t),
     rpc: (fn, args) => {
+      if (fn === 'week_participant_keys') {
+        const seen = new Set(), out = [];
+        for (const o of db.offerings) {
+          if (o.week_date !== args.p_week) continue;
+          const id = o.member_id != null ? 'm' + o.member_id : o.offering_no != null ? 'n' + o.offering_no : o.donor_name ? 'x' + o.donor_name : null;
+          if (!id) continue;
+          const row = { category_id: o.category_id, k: id, d: o.tx_date || o.week_date };
+          const key = JSON.stringify(row);
+          if (!seen.has(key)) { seen.add(key); out.push(row); }
+        }
+        return Promise.resolve({ data: out, error: null });
+      }
       if (fn === 'log_access') db.access_log.push({ id: ++seq, user_id: 'u1', screen: args.p_screen, detail: args.p_detail, viewed_at: new Date().toISOString() });
       return Promise.resolve({ data: null, error: null });
     },

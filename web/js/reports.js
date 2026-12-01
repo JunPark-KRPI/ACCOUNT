@@ -35,10 +35,11 @@ async function loadData() {
   return { categories, sums, yearly: yearly.data, campaigns: camps.data, weeks, buildingId: id('building'), retreatId: id('retreat') };
 }
 
+// 참여인원용: 서버가 이름·금액 없이 (항목, 사람 식별 해시, 헌금일자)만 준다 → 임원도 계산 가능
 async function weekDetail(weekDate) {
-  return fetchAll(() => sb.from('offerings')
-    .select('week_date,tx_date,channel,category_id,member_id,offering_no,donor_name,amount')
-    .eq('week_date', weekDate).order('id'));
+  const { data, error } = await sb.rpc('week_participant_keys', { p_week: weekDate });
+  if (error) throw error;
+  return (data || []).map((r) => ({ week_date: weekDate, tx_date: r.d, category_id: r.category_id, donor_name: r.k }));
 }
 
 async function building(d, weekDate) {
