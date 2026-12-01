@@ -1,0 +1,11 @@
+# Netlify 배포 설정: 프로그램 파일은 web 폴더에 있다 (빌드 과정 없음)
+[build]
+  publish = "web"
+  command = ""
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "same-origin"

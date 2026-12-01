@@ -32,6 +32,7 @@ function toast(msg) {
 }
 function fail(error) {
   console.error(error);
+  if (!$('#boot-view').hidden) { $('#boot-msg').className = 'error'; $('#boot-msg').textContent = '시작 중 오류: ' + (error?.message || error); }
   toast('오류: ' + (error?.message || error));
 }
 const won = (n) => (n == null ? '-' : (n < 0 ? '-₩' : '₩') + Math.abs(Number(n)).toLocaleString('ko-KR'));
@@ -66,7 +67,7 @@ async function boot() {
 }
 
 function show(view) {
-  for (const v of ['login', 'pending', 'app']) $(`#${v}-view`).hidden = v !== view;
+  for (const v of ['boot', 'login', 'pending', 'app']) $(`#${v}-view`).hidden = v !== view;
 }
 
 $('#login-form').addEventListener('submit', async (e) => {
