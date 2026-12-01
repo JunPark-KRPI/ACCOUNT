@@ -403,6 +403,49 @@ export function ledgerSummary(parsed, categories) {
 }
 
 // ---------------------------------------------------------------------
+// 헌금번호 기장파일 (필수: 헌금번호, 이름 / 선택: 구역, 소속, 성별, 전화번호)
+// ---------------------------------------------------------------------
+export function parseGender(v) {
+  const s = String(v ?? '').trim();
+  if (/^(M|남|형제)/i.test(s)) return 'M';
+  if (/^(F|여|자매)/i.test(s)) return 'F';
+  return null;
+}
+
+export function parseMemberSheet(rows) {
+  const hi = rows.findIndex((r) => r && r.some((c) => ['헌금번호', '번호'].includes(norm(c))) && r.some((c) => norm(c) === '이름'));
+  if (hi < 0) throw new Error("머리글 줄(헌금번호, 이름)을 찾지 못했습니다.");
+  const head = rows[hi].map((c) => norm(c));
+  const col = (...names) => head.findIndex((h) => names.includes(h));
+  const iNo = col('헌금번호', '번호'), iName = col('이름');
+  const opt = { zone: col('구역'), affiliation: col('소속'), gender: col('성별'), phone: col('전화번호', '연락처', '휴대폰') };
+  const present = Object.keys(opt).filter((k) => opt[k] >= 0);
+  const text = (r, i) => { const v = String(r[i] ?? '').trim(); return v || null; };
+
+  const members = [];
+  const firstLine = new Map();
+  const conflicts = [];
+  let noNumber = 0, noName = 0;
+  rows.slice(hi + 1).forEach((r, k) => {
+    if (!r || r.every((c) => String(c ?? '').trim() === '')) return;
+    const line = hi + k + 2;
+    const no = typeof r[iNo] === 'number' ? r[iNo] : /^\s*\d+\s*$/.test(String(r[iNo] ?? '')) ? Number(r[iNo]) : null;
+    const name = text(r, iName);
+    if (no == null) { noNumber++; return; }
+    if (!name) { noName++; return; } // 이름 없는 번호(빈 번호)는 건너뜀
+    if (firstLine.has(no)) { conflicts.push({ no, lines: [firstLine.get(no), line] }); return; }
+    firstLine.set(no, line);
+    const m = { offering_no: no, name };
+    if (present.includes('zone')) m.zone = text(r, opt.zone);
+    if (present.includes('affiliation')) m.affiliation = text(r, opt.affiliation);
+    if (present.includes('gender')) m.gender = parseGender(r[opt.gender]);
+    if (present.includes('phone')) m.phone = text(r, opt.phone);
+    members.push(m);
+  });
+  return { members, present, skipped: { noNumber, noName }, conflicts };
+}
+
+// ---------------------------------------------------------------------
 // 안내문자 (요구 12)
 // ---------------------------------------------------------------------
 

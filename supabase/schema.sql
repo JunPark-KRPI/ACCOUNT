@@ -96,6 +96,9 @@ create table if not exists public.members (
   updated_at  timestamptz not null default now()
 );
 create index if not exists members_name_idx on public.members (name);
+-- 헌금번호 기장파일의 부가 정보
+alter table public.members add column if not exists zone text;        -- 구역
+alter table public.members add column if not exists affiliation text; -- 소속 (어머니회, 청년회 등)
 
 -- ---------------------------------------------------------------------
 -- 4. 업로드 묶음 (파일 1개 = 1행)

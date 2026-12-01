@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {
   weeklyReport, buildingReport, prepareOfferingRows, smsText, smsBatchText,
   missingNumberDonors, matchCategory, parseAmount, parseDate,
-  parseLedgerSheet, ledgerToOfferings, ledgerSummary, settlementSunday,
+  parseLedgerSheet, ledgerToOfferings, ledgerSummary, settlementSunday, parseMemberSheet,
 } from '../web/js/core.js';
 
 import { WEEK, categories, cid, weekRows, yearlyTotals, campaigns } from './fixture-1129.mjs';
@@ -211,6 +211,28 @@ test('헌금집계 엑셀: 모르는 열에 금액이 있거나 개인계가 틀
   assert.equal(p.errors.length, 2);
   assert.match(p.errors[0].message, /특별선교헌금/);
   assert.match(p.errors[1].message, /개인계/);
+});
+
+test('헌금번호 기장파일: 필수값(번호·이름), 빈 번호·중복 번호 처리', () => {
+  const sheet = [
+    ['헌금번호', '이름', '구역', '소속', '', '', '', ''],
+    [1, '가성도              ', 15, '봉사회    '],
+    [2, '나성도', 33, '          '],
+    [3, null, null, null],                 // 이름 없는 빈 번호
+    ['      ', '마성도', null, null],      // 이름은 있는데 번호 없음
+    [4, '다성도', '', null],
+    [4, '라성도', 12, '청년회'],            // 같은 번호 두 번
+    [],
+  ];
+  const p = parseMemberSheet(sheet);
+  assert.deepEqual(p.members, [
+    { offering_no: 1, name: '가성도', zone: '15', affiliation: '봉사회' },
+    { offering_no: 2, name: '나성도', zone: '33', affiliation: null },
+    { offering_no: 4, name: '다성도', zone: null, affiliation: null },
+  ]);
+  assert.deepEqual(p.present, ['zone', 'affiliation']); // 성별·전화 열이 없으면 기존 값을 덮지 않음
+  assert.deepEqual(p.skipped, { noNumber: 1, noName: 1 });
+  assert.deepEqual(p.conflicts, [{ no: 4, lines: [6, 7] }]);
 });
 
 test('보조 함수', () => {

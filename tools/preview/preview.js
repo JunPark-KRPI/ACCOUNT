@@ -9,7 +9,7 @@ const db = {
   ],
   categories: DEMO.categories.map((c) => ({ ...c, active: true })),
   members: [
-    { id: 1, offering_no: 123, name: '홍길동', gender: 'M', phone: '010-0000-0123' },
+    { id: 1, offering_no: 123, name: '홍길동', gender: 'M', phone: '010-0000-0123', zone: '15', affiliation: '청년회' },
     { id: 2, offering_no: 45, name: '김은혜', gender: 'F', phone: '010-0000-0045' },
     { id: 3, offering_no: 7, name: '이믿음', gender: 'F', phone: '010-0000-0007' },
     { id: 4, offering_no: null, name: '박소망', gender: 'M', phone: null },

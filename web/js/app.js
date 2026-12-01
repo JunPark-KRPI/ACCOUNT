@@ -1,6 +1,6 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
-import { parseOfferingNo } from './core.js';
+import { parseMemberSheet } from './core.js';
 import { setupReports, renderDashboard, renderSettlement } from './reports.js';
 import { setupUpload, renderUpload } from './upload.js';
 
@@ -115,12 +115,6 @@ function open(tab) {
 }
 
 // ---------- 헌금번호 업로드 + 성도 검색 (요구 7, 8) ----------
-const GENDER = (v) => {
-  const s = String(v || '').trim();
-  if (/^(M|남|형제)/i.test(s)) return 'M';
-  if (/^(F|여|자매)/i.test(s)) return 'F';
-  return null;
-};
 
 async function renderMembers(root) {
   const result = h('div', { class: 'table-wrap' });
@@ -133,9 +127,10 @@ async function renderMembers(root) {
     result.replaceChildren(
       data.length === 0 ? h('p', { class: 'muted' }, '검색 결과가 없습니다.') :
       h('table', {},
-        h('tr', {}, h('th', {}, '헌금번호'), h('th', {}, '이름'), h('th', {}, '성별'), h('th', {}, '전화번호')),
+        h('tr', {}, ['헌금번호', '이름', '구역', '소속', '성별', '전화번호'].map((t) => h('th', {}, t))),
         data.map((m) => h('tr', {},
           h('td', { class: 'num' }, m.offering_no ?? '-'), h('td', {}, m.name),
+          h('td', {}, m.zone || '-'), h('td', {}, m.affiliation || '-'),
           h('td', {}, m.gender === 'M' ? '남' : m.gender === 'F' ? '여' : '-'), h('td', {}, m.phone || '-'))))
     );
   };
@@ -148,51 +143,45 @@ async function renderMembers(root) {
     result));
 
   if (!can('admin', 'clerk')) return;
-  const file = h('input', { type: 'file', accept: '.xlsx,.xls,.csv' });
-  const msg = h('p', { class: 'muted' });
-  const upload = async () => {
-    if (!file.files[0]) return toast('파일을 선택하세요.');
-    const rows = await readSheet(file.files[0]);
-    const recs = [];
-    const bad = [];
-    rows.forEach((r, i) => {
-      const name = String(r['이름'] ?? '').trim();
-      if (!name) return bad.push(i + 2);
-      recs.push({
-        offering_no: parseOfferingNo(r['헌금번호']),
-        name,
-        gender: GENDER(r['성별']),
-        phone: String(r['전화번호'] ?? r['연락처'] ?? '').trim() || null,
-        updated_at: new Date().toISOString(),
-      });
+  const file = h('input', { type: 'file', accept: '.xlsx,.xls', id: 'up-members' });
+  const out = h('div');
+  file.addEventListener('change', () => previewMembers().catch((e) => out.replaceChildren(h('p', { class: 'error' }, e.message))));
+  async function previewMembers() {
+    const f = file.files[0];
+    if (!f) return out.replaceChildren();
+    out.replaceChildren(h('p', { class: 'muted' }, '파일을 읽는 중...'));
+    const p = parseMemberSheet(await readSheetRows(f));
+    const notes = [];
+    if (p.skipped.noName) notes.push(`이름이 비어 있는 번호 ${p.skipped.noName}개는 건너뜁니다.`);
+    if (p.skipped.noNumber) notes.push(`헌금번호가 없는 줄 ${p.skipped.noNumber}개는 건너뜁니다.`);
+    for (const c of p.conflicts) notes.push(`${c.no}번이 ${c.lines.join('번째, ')}번째 줄에 두 번 있습니다. 먼저 나온 줄만 저장합니다.`);
+    const save = h('button', { disabled: !p.members.length }, `저장 (${p.members.length}명)`);
+    save.addEventListener('click', async () => {
+      save.disabled = true;
+      try {
+        const now = new Date().toISOString();
+        const rows = p.members.map((m) => ({ ...m, updated_at: now }));
+        for (let i = 0; i < rows.length; i += 500) {
+          const { error } = await sb.from('members').upsert(rows.slice(i, i + 500), { onConflict: 'offering_no' });
+          if (error) throw error;
+        }
+        await sb.from('uploads').insert({ kind: 'members', file_name: f.name, row_count: rows.length });
+        out.replaceChildren(h('p', {}, `${rows.length}명을 저장했습니다. 같은 헌금번호가 이미 있으면 새 내용으로 바뀌었습니다.`));
+        file.value = '';
+        toast('헌금번호 업로드 완료');
+      } catch (e) { save.disabled = false; fail(e); }
     });
-    const withNo = recs.filter((r) => r.offering_no != null);
-    const noNo = recs.filter((r) => r.offering_no == null);
-    if (withNo.length) {
-      const { error } = await sb.from('members').upsert(withNo, { onConflict: 'offering_no' });
-      if (error) return fail(error);
-    }
-    if (noNo.length) {
-      // 헌금번호 없는 성도는 같은 이름이 이미 있으면 다시 넣지 않음 (재업로드 중복 방지)
-      const { data: existing, error: e1 } = await sb.from('members').select('name').is('offering_no', null);
-      if (e1) return fail(e1);
-      const have = new Set(existing.map((m) => m.name));
-      noNo.splice(0, noNo.length, ...noNo.filter((r) => !have.has(r.name)));
-    }
-    if (noNo.length) {
-      const { error } = await sb.from('members').insert(noNo);
-      if (error) return fail(error);
-    }
-    await sb.from('uploads').insert({ kind: 'members', file_name: file.files[0].name, row_count: recs.length });
-    msg.textContent = `${recs.length}명 반영 (헌금번호 있음 ${withNo.length}, 없음 ${noNo.length})` +
-      (bad.length ? `. 이름이 비어 건너뛴 줄: ${bad.join(', ')}` : '');
-    toast('업로드 완료');
-  };
+    out.replaceChildren(...[
+      h('p', {}, `저장할 성도 ${p.members.length}명 · 읽은 열: 헌금번호, 이름${p.present.length ? ', ' + p.present.map((k) => ({ zone: '구역', affiliation: '소속', gender: '성별', phone: '전화번호' })[k]).join(', ') : ''}`),
+      notes.length ? h('ul', { class: 'muted' }, notes.map((n) => h('li', {}, n))) : null,
+      h('div', { class: 'row' }, save),
+    ].filter(Boolean));
+  }
   root.append(h('section', { class: 'card' },
     h('h2', {}, '헌금번호 기장파일 업로드'),
-    h('p', { class: 'muted' }, '첫 줄 머리글: 헌금번호, 이름, 성별, 전화번호 (성별·전화번호는 선택). 같은 헌금번호가 있으면 덮어씁니다.'),
-    h('div', { class: 'row' }, h('label', {}, '파일 (.xlsx / .csv)', file), h('button', { onclick: () => upload().catch(fail) }, '업로드')),
-    msg));
+    h('p', { class: 'muted' }, '필수 열: 헌금번호, 이름. 있으면 함께 읽는 열: 구역, 소속, 성별, 전화번호. 같은 헌금번호가 있으면 새 내용으로 바뀝니다.'),
+    h('label', {}, '파일 (.xlsx)', file),
+    out));
 }
 
 // ---------- 헌금 항목 관리 ----------
