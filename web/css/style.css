@@ -44,13 +44,16 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: now
 .compact table { font-size: 13px; }
 .compact th, .compact td { padding: 5px 6px; }
 .compact td:first-child { white-space: nowrap; }
+.title-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+.title-row h2 { margin-bottom: 4px; }
+.pct { font-size: 28px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
 .big { font-size: 28px; font-weight: 700; margin: 0; font-variant-numeric: tabular-nums; }
 .progress { height: 12px; background: var(--head); border-radius: 6px; overflow: hidden; margin: 10px 0 4px; }
 .progress > div { height: 100%; background: var(--accent); }
 
 /* 보고서 */
 .report-title { text-align: center; font-size: 22px; }
-td.center { text-align: center; }
+td.mid { text-align: center; }
 .right { text-align: right; }
 tr.sum th, tr.sum td { background: #fff7c2; font-weight: 700; }
 th.grp { background: #e3ecdf; }

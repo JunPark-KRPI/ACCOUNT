@@ -74,7 +74,9 @@ export async function renderDashboard(root) {
   const b = (await building(d, thisWeek)).building;
   const bar = h('div', { class: 'progress' }, h('div', { style: `width:${Math.min(100, (b.progress ?? 0) * 100)}%` }));
   const bCard = h('section', { class: 'card' },
-    h('h2', {}, `건축헌금 현황 · ${thisWeek}`),
+    h('div', { class: 'title-row' },
+      h('h2', {}, `건축헌금 현황 · ${thisWeek}`),
+      h('span', { class: 'pct', title: '누계 ÷ 작정액' }, b.progress != null ? pct(b.progress) : '작정액 미입력')),
     h('p', { class: 'big' }, won(b.cumulative.total), h('span', { class: 'muted' }, ' 누계')),
     b.pledge != null
       ? [bar, h('p', { class: 'muted' }, `작정액 ${won(b.pledge)} 중 ${pct(b.progress)} · 남은 금액 ${won(b.remaining)}`)]
@@ -117,7 +119,7 @@ function weeklyTable(d, weekDate) {
   return h('section', { class: 'card report' },
     h('h2', { class: 'report-title' }, '주별헌금내역'),
     h('div', { class: 'table-wrap' }, h('table', {},
-      h('tr', {}, h('th', {}, '일자'), h('td', { colspan: '3', class: 'center' }, weekDate)),
+      h('tr', {}, h('th', {}, '일자'), h('td', { colspan: '3', class: 'mid' }, weekDate)),
       h('tr', {}, h('th', {}, '헌금종류'), h('th', {}, '온라인'), h('th', {}, '현금'), h('th', {}, '총합(계좌입금+현금)')),
       h('tr', {}, h('th', { colspan: '4', class: 'grp' }, '일반재정')),
       w.general.map(line),
