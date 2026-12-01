@@ -511,13 +511,27 @@ export const DEFAULT_SMS_TEMPLATE = [
   '익월부터는 해당 헌금번호를 꼭 이름과 함께 기재해 주시길 부탁드립니다.',
 ].join('\n');
 
+/** 신규 안내: 헌금번호가 아직 없던 온라인 입금자에게 새 번호를 알려 줄 때 */
+export const DEFAULT_SMS_TEMPLATE_NEW = [
+  '안녕하세요?',
+  '헌금집계부에서 안내해 드립니다.',
+  '',
+  '온라인으로 헌금해 주셔서 감사합니다. {호칭}께는 아직 헌금번호가 없어 새로 헌금번호를 배정해 드렸습니다.',
+  '온라인 헌금 시, "반드시(!)" 본인의 헌금번호를 함께 기재해서 입금을 부탁드립니다. 헌금번호를 기입하지 않으면 담당자가 데이터를 일일히 다 찾아야하는 번거로움이 있기 때문에 어려움이 많이 있습니다.',
+  '',
+  '예시) {헌금번호}번_{이름}',
+  '',
+  '{호칭}의 헌금번호는 {헌금번호}번 입니다.',
+  '다음 헌금부터는 해당 헌금번호를 꼭 이름과 함께 기재해 주시길 부탁드립니다.',
+].join('\n');
+
 export const SMS_FIELDS = ['이름', '헌금번호', '호칭', '전화번호'];
 
 export function smsText(member, template = DEFAULT_SMS_TEMPLATE) {
   const v = {
     이름: member.name ?? '',
     헌금번호: member.offering_no ?? '',
-    호칭: honorific(member.gender),
+    호칭: member.title || honorific(member.gender),
     전화번호: member.phone ?? '',
   };
   return template.replace(/\{(이름|헌금번호|호칭|전화번호)\}/g, (_, k) => String(v[k]));
@@ -533,11 +547,12 @@ export function missingNumberDonors(offerings, members, weekDate) {
   return members.filter((m) => ids.has(m.id) && m.offering_no != null);
 }
 
-/** 메모장(.txt)용 묶음 출력 */
+/** 메모장(.txt)용 묶음 출력. template 은 문자열이거나 사람마다 문구를 고르는 함수 */
 export function smsBatchText(members, template = DEFAULT_SMS_TEMPLATE) {
   const sep = '-'.repeat(40);
+  const pick = typeof template === 'function' ? template : () => template;
   return members
-    .map((m) => [`[받는 사람] ${m.name} / ${m.phone || '전화번호 없음'} / ${m.offering_no}번`, sep, smsText(m, template), sep].join('\n'))
+    .map((m) => [`[받는 사람] ${m.name} / ${m.phone || '전화번호 없음'} / ${m.offering_no != null && m.offering_no !== '' ? m.offering_no + '번' : '번호 없음'}`, sep, smsText(m, pick(m)), sep].join('\n'))
     .join('\n\n');
 }
 

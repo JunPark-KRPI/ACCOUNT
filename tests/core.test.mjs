@@ -330,3 +330,15 @@ test('기초값(through_date) 이전 주를 다시 올려도 연도 합계가 �
   assert.equal(r2.building.cumulative.total, 3_063_915_541 + 1_000_000);
   assert.equal(r2.building.week.total, 1_000_000);
 });
+
+test('안내문자: 호칭 직접 입력, 사람마다 다른 문구(미기재/신규)', async () => {
+  const { DEFAULT_SMS_TEMPLATE_NEW } = await import('../web/js/core.js');
+  const a = { kind: 'old', name: '가성도', offering_no: 7, title: '집사님', phone: '010-1' };
+  const b = { kind: 'new', name: '나성도', offering_no: null, title: '', phone: '' };
+  assert.equal(smsText(a, '{호칭} {이름}'), '집사님 가성도');
+  assert.equal(smsText(b, '{호칭}'), '성도님');
+  const txt = smsBatchText([a, b], (m) => (m.kind === 'new' ? 'NEW {이름}' : 'OLD {이름}'));
+  assert.match(txt, /가성도 \/ 010-1 \/ 7번[\s\S]*OLD 가성도/);
+  assert.match(txt, /나성도 \/ 전화번호 없음 \/ 번호 없음[\s\S]*NEW 나성도/);
+  assert.match(smsText({ name: '다성도', offering_no: 900 }, DEFAULT_SMS_TEMPLATE_NEW), /새로 헌금번호를 배정해 드렸습니다[\s\S]*900번_다성도/);
+});
