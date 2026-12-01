@@ -4,14 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <title>헌금 집계</title>
+  <title>헌금 집계 시스템</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nanum+Gothic:wght@400;700;800&display=swap">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
   <!-- 불러오는 중 (프로그램이 끝까지 안 뜨면 이 화면에 원인이 표시됨) -->
   <main id="boot-view" class="center">
     <div class="card narrow">
-      <h1>헌금 집계</h1>
+      <h1 class="login-title">헌금 집계 시스템</h1>
       <p id="boot-msg">불러오는 중입니다...</p>
       <noscript><p class="error">브라우저에서 JavaScript 가 꺼져 있어 실행할 수 없습니다.</p></noscript>
     </div>
@@ -21,7 +24,7 @@
   <main id="login-view" class="center" hidden>
     <form id="login-form" class="card narrow">
       <img class="logo login-logo" src="img/logo.png" alt="대한예수교침례회 광주수완교회">
-      <h1>헌금 집계</h1>
+      <h1 class="login-title">헌금 집계 시스템</h1>
       <label>이메일 <input type="email" name="email" required autocomplete="username"></label>
       <label>비밀번호 <input type="password" name="password" required autocomplete="current-password"></label>
       <button type="submit">로그인</button>
@@ -41,7 +44,7 @@
   <!-- 본 화면 -->
   <div id="app-view" hidden>
     <header class="topbar">
-      <div class="brand"><img class="logo" src="img/logo.png" alt="대한예수교침례회 광주수완교회"><span class="app-name">헌금 집계</span></div>
+      <div class="brand"><img class="logo" src="img/logo.png" alt="대한예수교침례회 광주수완교회"><span class="app-name">헌금 집계 시스템</span></div>
       <nav id="tabs"></nav>
       <span class="me"><span id="me-label"></span> <button class="logout secondary small">로그아웃</button></span>
     </header>

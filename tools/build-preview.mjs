@@ -34,7 +34,7 @@ const demo = {
 const logo = 'data:image/png;base64,' + readFileSync(new URL('../web/img/logo.png', import.meta.url)).toString('base64');
 const html = read('web/index.html').replaceAll('src="img/logo.png"', `src="${logo}"`);
 const body = html.slice(html.indexOf('<body>') + 6, html.indexOf('<script type="module"'));
-const css = read('web/css/style.css') + `
+const css = "@import url('https://fonts.googleapis.com/css2?family=Nanum+Gothic:wght@400;700;800&display=swap');\n" + read('web/css/style.css') + `
 .preview-bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 8px max(16px, 5vw);
   background: #fff4d6; color: #5c4400; font-size: 13px; border-bottom: 1px solid #ecd9a0; }
 .preview-bar select { width: auto; padding: 2px 6px; font-size: 13px; }
