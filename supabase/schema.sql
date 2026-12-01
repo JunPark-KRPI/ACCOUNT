@@ -466,6 +466,10 @@ create policy receipts_rw on storage.objects for all
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on all tables in schema public to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
+-- 서버 함수(Edge Function invite-user)는 service_role 로 읽고 쓴다. 이 프로젝트는 표 권한이 자동으로 주어지지 않으므로 직접 준다
+grant usage on schema public to service_role;
+grant select, insert, update, delete on all tables in schema public to service_role;
+grant usage, select on all sequences in schema public to service_role;
 grant execute on function public.my_role() to authenticated;
 grant execute on function public.has_role(variadic text[]) to authenticated;
 grant execute on function public.log_access(text, text) to authenticated;
