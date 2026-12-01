@@ -532,3 +532,124 @@ export function smsBatchText(members, template = DEFAULT_SMS_TEMPLATE) {
     .map((m) => [`[받는 사람] ${m.name} / ${m.phone || '전화번호 없음'} / ${m.offering_no}번`, sep, smsText(m, template), sep].join('\n'))
     .join('\n\n');
 }
+
+// =====================================================================
+// 은행 거래내역 (항목별 통장의 '입출금거래내역' 엑셀)
+//  - 머리글: 순 번, 거래일자, 거래시간, 출금금액, 입금금액, 거래후잔액, 수수료, 거래종류, 거래기록사항, 거래점, 메모
+//  - 거래종류 '창구' = 주일 현금을 은행 창구에 입금한 것(오프라인) → 온라인 헌금에서 뺀다
+//  - 파일 이름이 통장(항목)을 뜻한다: '건축 (19).xls' → 건축헌금
+// =====================================================================
+const BANK_FILE_CATEGORY = {
+  십일조: 'tithe', 감사: 'thanks', 감사헌금: 'thanks', 집회: 'revival', 전도집회: 'revival', 기타: 'etc',
+  선교총회: 'mission', 총회: 'mission', 선교후원: 'partner', 후원교회: 'partner', 교회학교: 'school',
+  주일: 'sunday', 건축: 'building', 수양관건축: 'retreat', 수양관: 'retreat',
+};
+/** 온라인 헌금이 아닌 입금 (카드 캐시백, 예금 이자 등) */
+export const BANK_SKIP_MEMO = /캐쉬백|캐시백|이자|결산|환급|대체/;
+/** 입금자명에 붙어 오는 헌금 이름 (이름을 뽑을 때 지운다) */
+const MEMO_WORDS = /수양관건축헌금|건축헌금|십일조|후원회비|후원교회|선교회비|선교헌금|주일헌금|감사헌금|교회학교|헌금|총회|건축|감사|주일|수양관/g;
+
+export function bankCategoryFromFileName(fileName, categories) {
+  const base = String(fileName ?? '').replace(/\.[^.]+$/, '').replace(/\(\s*\d+\s*\)/g, '').replace(/[\s_\-\d]+$/g, '');
+  const key = norm(base);
+  const code = BANK_FILE_CATEGORY[key];
+  if (code) { const c = categories.find((x) => x.code === code); if (c) return c; }
+  return matchCategory(categories, key) || matchCategory(categories, key + '헌금');
+}
+
+/** '161김미라', '296_박시연', '김재한85', '박승호（61）', '15임재춘십일조', '건축헌금임재춘' → {no, name} */
+export function parseBankMemo(memo) {
+  const s = String(memo ?? '').normalize('NFKC').trim()
+    .replace(/\d+\s*월(분)?/g, ' '); // '11월' 같은 달 표시는 번호가 아니다
+  const marked = s.match(/(\d{1,5})\s*번/); // '119번김호준', '정영숙.92번.10'
+  const digits = s.match(/\d+/g) || [];
+  let no = null;
+  if (marked) no = Number(marked[1]);
+  else if (digits.length === 1 && digits[0].length <= 5) no = Number(digits[0]); // 숫자 묶음이 하나일 때만 헌금번호로 본다
+  const runs = s.replace(/\d+\s*번/g, ' ').replace(MEMO_WORDS, ' ').match(/[가-힣]{2,}/g) || [];
+  const name = runs.sort((a, b) => b.length - a.length)[0] || null;
+  return { no: no > 0 ? no : null, name };
+}
+/** 명단 이름 '김미라A' 와 입금자명 '김미라' 는 같은 사람으로 본다 (한글 부분만 비교) */
+const sameName = (a, b) => norm(a).replace(/[^가-힣]/g, '') === norm(b).replace(/[^가-힣]/g, '');
+
+/** @returns {periodStart, periodEnd, records:[{line,date,time,type,deposit,withdrawal,balance,memo}], errors} */
+export function parseBankSheet(rows) {
+  const hi = rows.findIndex((r) => r && r.some((c) => norm(c) === '거래일자') && r.some((c) => norm(c) === '입금금액'));
+  if (hi < 0) throw new Error("은행 '입출금거래내역' 머리글(거래일자, 입금금액 ...)을 찾지 못했습니다.");
+  const head = rows[hi].map((c) => norm(c));
+  const col = (n) => head.indexOf(n);
+  const ix = { date: col('거래일자'), time: col('거래시간'), out: col('출금금액'), dep: col('입금금액'), bal: col('거래후잔액'), type: col('거래종류'), memo: col('거래기록사항'), note: col('메모') };
+
+  let periodStart = null, periodEnd = null;
+  for (const r of rows.slice(0, hi)) {
+    const t = (r || []).join(' ');
+    const m = t.match(/(\d{4}[.\-/]\s*\d{1,2}[.\-/]\s*\d{1,2})\D+(\d{4}[.\-/]\s*\d{1,2}[.\-/]\s*\d{1,2})/);
+    if (/조회기간|기간/.test(t) && m) { periodStart = parseDate(m[1]); periodEnd = parseDate(m[2]); break; }
+  }
+
+  const records = [], errors = [];
+  rows.slice(hi + 1).forEach((r, i) => {
+    const line = hi + 2 + i;
+    if (!r || r.every((c) => c === '' || c == null)) return;
+    const date = parseDate(r[ix.date]);
+    if (!date) return; // 합계 줄 등
+    try {
+      records.push({
+        line, date,
+        time: ix.time >= 0 ? String(r[ix.time] ?? '').trim() : '',
+        type: ix.type >= 0 ? String(r[ix.type] ?? '').trim() : '',
+        deposit: parseAmount(r[ix.dep]),
+        withdrawal: ix.out >= 0 ? parseAmount(r[ix.out]) : 0,
+        balance: ix.bal >= 0 ? parseAmount(r[ix.bal]) : null,
+        memo: [ix.memo >= 0 ? r[ix.memo] : '', ix.note >= 0 ? r[ix.note] : ''].map((x) => String(x ?? '').trim()).filter(Boolean).join(' / '),
+      });
+    } catch (e) { errors.push({ line, message: e.message }); }
+  });
+  return { periodStart, periodEnd, records, errors };
+}
+
+/**
+ * 은행 거래내역 → offerings 행
+ * @param members [{offering_no, name}] 헌금번호 명단 (이름으로 번호 찾기, 번호·이름 확인용)
+ * @param include 확인이 필요한 줄 중 사용자가 넣기로/빼기로 고른 것: Map(line → bool)
+ * @returns {rows, items:[{line,date,amount,memo,status,no,name,included}], skipped:{counter,withdrawal,outOfPeriod}}
+ *  status: ok | new(명단에 없는 번호) | mismatch(번호와 이름이 명단과 다름) | byname(이름으로 번호를 찾음) | nonumber | excluded(캐시백·이자 등)
+ */
+export function bankToOfferings(parsed, { category, weekDate, members = [], include = new Map() }) {
+  const byNo = new Map(members.map((m) => [m.offering_no, m]));
+  const byName = new Map();
+  for (const m of members) { const k = norm(m.name); byName.set(k, [...(byName.get(k) || []), m]); }
+  const skipped = { counter: [], withdrawal: [], outOfPeriod: [] };
+  const items = [], rows = [];
+  const seen = new Map();
+  for (const r of parsed.records) {
+    if (r.deposit <= 0) { skipped.withdrawal.push(r); continue; }
+    if (norm(r.type) === '창구') { skipped.counter.push(r); continue; }
+    if ((parsed.periodStart && r.date < parsed.periodStart) || (parsed.periodEnd && r.date > parsed.periodEnd)) { skipped.outOfPeriod.push(r); continue; }
+    const p = parseBankMemo(r.memo);
+    let no = p.no, status = 'ok';
+    if (BANK_SKIP_MEMO.test(r.memo)) { status = 'excluded'; no = null; }
+    else if (no != null) {
+      const m = byNo.get(no);
+      if (!m) status = members.length ? 'new' : 'ok';
+      else if (p.name && !sameName(m.name, p.name)) status = 'mismatch';
+    } else {
+      const hit = p.name ? byName.get(norm(p.name)) || [] : [];
+      if (hit.length === 1) { no = hit[0].offering_no; status = 'byname'; } else status = 'nonumber';
+    }
+    const included = include.has(r.line) ? include.get(r.line) : status !== 'excluded';
+    const name = p.name || (no != null && byNo.get(no)?.name) || r.memo;
+    items.push({ line: r.line, date: r.date, time: r.time, type: r.type, amount: r.deposit, memo: r.memo, status, no, name, included });
+    if (!included) continue;
+    const base = ['bank', category.code, r.date, r.time, r.deposit, r.balance ?? '', norm(r.memo)].join('|');
+    const n = (seen.get(base) || 0) + 1;
+    seen.set(base, n);
+    rows.push({
+      week_date: weekDate, tx_date: r.date, channel: 'online', category_id: category.id,
+      offering_no: no, donor_name: name, amount: r.deposit, memo: r.memo || null,
+      number_written: p.no != null, dedupe_key: base + '|' + n,
+    });
+  }
+  return { rows, items, skipped };
+}

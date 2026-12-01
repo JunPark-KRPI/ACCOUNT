@@ -261,3 +261,42 @@ test('보조 함수', () => {
   assert.equal(parseDate('2026년 11월 29일'), '2026-11-29');
   assert.equal(parseDate(46355), '2026-11-29');
 });
+
+test('은행 거래내역: 창구·출금·캐시백 제외, 번호/이름 확인', async () => {
+  const { parseBankSheet, bankToOfferings, bankCategoryFromFileName, parseBankMemo } = await import('../web/js/core.js');
+  const rows = [
+    ['입출금거래내역'], [], [46355.4], ['조회기간       2026-11-22 ~ 2026-11-28'], [], ['( 단위: 원 )'], [], [],
+    ['순 번', '거래일자', '거래시간', '출금금액', '입금금액', '거래후잔액', '수수료', '거래종류', '거래기록사항', '거래점', '메모'],
+    [1, 46348, '00:30:50', 0, 100000, 100000, 0, '전자금융', '11가성도', 48000, ''],
+    [2, 46349, '08:50:11', 0, 50000, 150000, 0, '전자금융', '나성도22', 48000, ''],
+    [3, 46350, '09:35:53', 0, 650000, 800000, 0, '창구', '건축헌금', 8159, ''],
+    [4, 46350, '10:00:00', 0, 200000, 1000000, 0, '자동이체', '건축헌금다성도', 48000, ''],
+    [5, 46351, '11:00:00', 0, 7750, 1007750, 0, '전자금융', 'KJ카드캐쉬백-85', 48000, ''],
+    [6, 46352, '12:00:00', 30000, 0, 977750, 0, '전자금융', '이체', 48000, ''],
+    [7, 46353, '13:00:00', 0, 30000, 1007750, 0, '기타', '라성도', 48000, ''],
+    [8, 46354, '14:00:00', 0, 20000, 1027750, 0, '전자금융', '119번마성도', 48000, ''],
+  ];
+  const p = parseBankSheet(rows);
+  assert.equal(p.periodStart, '2026-11-22');
+  assert.equal(p.periodEnd, '2026-11-28');
+  const cat = bankCategoryFromFileName('건축 (19).xls', categories);
+  assert.equal(cat.code, 'building');
+  assert.equal(bankCategoryFromFileName('수양관건축 (3).xls', categories).code, 'retreat');
+  assert.equal(bankCategoryFromFileName('선교총회 (3).xls', categories).code, 'mission');
+  assert.deepEqual(parseBankMemo('박승호（61）'), { no: 61, name: '박승호' });
+  assert.deepEqual(parseBankMemo('정성도.92.11월'), { no: 92, name: '정성도' });
+  const members = [{ offering_no: 11, name: '가성도A' }, { offering_no: 22, name: '다른이' }, { offering_no: 33, name: '다성도' }];
+  const r = bankToOfferings(p, { category: cat, weekDate: '2026-11-29', members });
+  assert.equal(r.skipped.counter.length, 1);
+  assert.equal(r.skipped.withdrawal.length, 1);
+  const st = Object.fromEntries(r.items.map((i) => [i.memo, i.status]));
+  assert.deepEqual(st, { '11가성도': 'ok', '나성도22': 'mismatch', '건축헌금다성도': 'byname', 'KJ카드캐쉬백-85': 'excluded', '라성도': 'nonumber', '119번마성도': 'new' });
+  assert.equal(r.rows.length, 5);
+  assert.equal(r.rows.reduce((a, b) => a + b.amount, 0), 400000);
+  const d = r.rows.find((x) => x.donor_name === '다성도');
+  assert.equal(d.offering_no, 33);
+  assert.equal(d.number_written, false); // 안내문자 대상
+  // 사용자가 캐시백 줄을 넣기로 고르면 들어간다
+  const r2 = bankToOfferings(p, { category: cat, weekDate: '2026-11-29', members, include: new Map([[14, true]]) });
+  assert.equal(r2.rows.length, 6);
+});

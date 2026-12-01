@@ -4,3 +4,6 @@ node_modules/
 *.xls
 *.csv
 !tests/fixtures/*.csv
+
+# 원본 자료(개인정보) - 올리지 않음
+Origin_paper/

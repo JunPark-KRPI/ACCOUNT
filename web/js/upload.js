@@ -1,10 +1,11 @@
 // 헌금 업로드 화면: 온라인 / 오프라인(현금) '일자별 개인별 헌금집계' 엑셀을 따로 올린다.
-import { parseLedgerSheet, ledgerToOfferings, ledgerSummary, settlementSunday } from './core.js';
+import { parseLedgerSheet, ledgerToOfferings, ledgerSummary, settlementSunday, parseBankSheet, bankToOfferings, bankCategoryFromFileName } from './core.js';
 
 let h, won, sb, toast, fail, readSheetRows;
 export function setupUpload(deps) { ({ h, won, sb, toast, fail, readSheetRows } = deps); }
 
 const KIND = { online: '온라인', cash: '오프라인(현금)', members: '헌금번호' };
+const STATUS = { new: '명단에 없는 번호', mismatch: '번호와 이름이 명단과 다름', byname: '번호 없음 → 이름으로 찾음', nonumber: '번호 없음 · 명단에서 못 찾음', excluded: '헌금 아님(캐시백·이자 등)' };
 
 export async function renderUpload(root) {
   const { data: cats, error } = await sb.from('categories').select('*').order('sort_order');
@@ -14,9 +15,12 @@ export async function renderUpload(root) {
   const refreshHistory = () => loadHistory(history).catch(fail);
 
   root.append(
-    h('div', { class: 'grid2' },
-      uploadCard('online', categories, refreshHistory),
-      uploadCard('cash', categories, refreshHistory)),
+    bankCard(categories, refreshHistory),
+    uploadCard('cash', categories, refreshHistory),
+    h('details', { class: 'card' },
+      h('summary', {}, "온라인 '일자별 개인별 헌금집계' 엑셀로 올리기 (예전 방식)"),
+      h('p', { class: 'muted' }, '이 파일은 집계 시작일(주일)에 지난주 주일 현금이 섞여 들어오는 경우가 있습니다. 위의 은행 거래내역으로 올리면 이 문제가 없습니다. 같은 주를 두 방식으로 모두 올리면 이중으로 잡힙니다.'),
+      uploadCard('online', categories, refreshHistory)),
     h('section', { class: 'card' },
       h('h2', {}, '최근 업로드'),
       h('p', { class: 'muted' }, '잘못 올린 파일은 "업로드 취소"로 그 파일에서 들어간 내역만 지울 수 있습니다.'),
@@ -80,10 +84,13 @@ function uploadCard(channel, categories, onSaved) {
 async function saveLedger({ channel, fileName, parsed, categories, weekDate }) {
   if (!weekDate) throw new Error('집계 주일을 정해 주세요.');
   const { rows, outOfPeriod } = ledgerToOfferings(parsed, { categories, channel, weekDate });
+  return saveRows({ kind: channel, fileName, periodStart: parsed.periodStart, periodEnd: parsed.periodEnd, rows, skippedOut: outOfPeriod.length });
+}
 
+async function saveRows({ kind, fileName, periodStart, periodEnd, rows, skippedOut = 0 }) {
   const { data: up, error: e1 } = await sb.from('uploads').insert({
-    kind: channel, file_name: fileName, period_start: parsed.periodStart, period_end: parsed.periodEnd,
-    row_count: rows.length, skipped_out_of_period: outOfPeriod.length,
+    kind, file_name: fileName, period_start: periodStart, period_end: periodEnd,
+    row_count: rows.length, skipped_out_of_period: skippedOut,
   }).select('id').single();
   if (e1) throw e1;
 
@@ -106,6 +113,122 @@ async function saveLedger({ channel, fileName, parsed, categories, weekDate }) {
   const duplicate = rows.length - inserted;
   await sb.from('uploads').update({ row_count: inserted, skipped_duplicate: duplicate }).eq('id', up.id);
   return { inserted, duplicate };
+}
+
+async function fetchMembers() {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from('members').select('offering_no,name').range(from, from + 999);
+    if (error) throw error;
+    out.push(...data);
+    if (data.length < 1000) return out.filter((m) => m.offering_no != null);
+  }
+}
+
+// ---------- 은행 거래내역: 항목별 통장 파일 여러 개를 한 번에 ----------
+function bankCard(categories, onSaved) {
+  const file = h('input', { type: 'file', accept: '.xls,.xlsx', multiple: true, id: 'up-bank' });
+  const out = h('div');
+  let members = null;
+  file.addEventListener('change', () => load().catch((e) => out.replaceChildren(h('p', { class: 'error' }, e.message))));
+
+  async function load() {
+    const list = [...file.files];
+    if (!list.length) return out.replaceChildren();
+    out.replaceChildren(h('p', { class: 'muted' }, `파일 ${list.length}개를 읽는 중...`));
+    members = members || await fetchMembers();
+    const files = [];
+    for (const f of list) {
+      try {
+        const parsed = parseBankSheet(await readSheetRows(f));
+        files.push({ name: f.name, parsed, category: bankCategoryFromFileName(f.name, categories), error: parsed.errors[0] ? `${parsed.errors[0].line}번째 줄: ${parsed.errors[0].message}` : null });
+      } catch (e) { files.push({ name: f.name, error: e.message }); }
+    }
+    const ends = files.map((x) => x.parsed?.periodEnd).filter(Boolean).sort();
+    const week = h('input', { type: 'date', value: ends.length ? settlementSunday(ends[ends.length - 1]) : '' });
+    const include = new Map(); // `${파일}#${줄}` → 넣을지
+    const view = h('div');
+    week.addEventListener('change', () => draw().catch(fail));
+
+    async function draw() {
+      let total = 0, count = 0;
+      const results = files.map((x) => {
+        if (x.error || !x.category) return { x, rows: [], items: [], skipped: null };
+        const inc = new Map([...include].filter(([k]) => k.startsWith(x.name + '#')).map(([k, v]) => [Number(k.split('#').pop()), v]));
+        const r = bankToOfferings(x.parsed, { category: x.category, weekDate: week.value, members, include: inc });
+        total += r.rows.reduce((a, b) => a + b.amount, 0); count += r.rows.length;
+        return { x, ...r };
+      });
+      const periods = [...new Set(files.filter((x) => x.parsed).map((x) => `${x.parsed.periodStart} ~ ${x.parsed.periodEnd}`))];
+      const blocked = files.some((x) => x.error || !x.category);
+
+      const fileRows = results.map(({ x, rows, skipped }) => {
+        const sel = h('select', { style: 'min-width:170px' }, h('option', { value: '' }, '항목 선택'), categories.map((c) => h('option', { value: String(c.id) }, c.name)));
+        sel.value = x.category ? String(x.category.id) : '';
+        sel.addEventListener('change', () => { x.category = categories.find((c) => String(c.id) === sel.value) || null; draw().catch(fail); });
+        const cnt = skipped ? skipped.counter.reduce((a, b) => a + b.deposit, 0) : 0;
+        return h('tr', {},
+          h('td', {}, x.name),
+          h('td', {}, x.error ? h('span', { class: 'error' }, x.error) : sel),
+          h('td', { style: 'white-space:nowrap' }, x.parsed ? `${x.parsed.periodStart ?? '?'} ~ ${x.parsed.periodEnd ?? '?'}` : '-'),
+          h('td', { class: 'num' }, `${rows.length}건`),
+          h('td', { class: 'num' }, won(rows.reduce((a, b) => a + b.amount, 0))),
+          h('td', { class: 'num muted' }, skipped ? `${skipped.counter.length}건 ${won(cnt)}` : '-'));
+      });
+
+      const review = [];
+      for (const { x, items } of results) for (const it of items) {
+        if (it.status === 'ok') continue;
+        const key = `${x.name}#${it.line}`;
+        const cb = h('input', { type: 'checkbox', checked: it.included, style: 'width:auto' });
+        cb.addEventListener('change', () => { include.set(key, cb.checked); draw().catch(fail); });
+        review.push(h('tr', {},
+          h('td', {}, cb), h('td', {}, x.category?.name || x.name), h('td', { style: 'white-space:nowrap' }, it.date),
+          h('td', {}, it.memo), h('td', { class: 'num' }, won(it.amount)),
+          h('td', {}, it.no != null ? `${it.no}번 ${it.name}` : '-'),
+          h('td', { class: it.status === 'nonumber' || it.status === 'mismatch' ? 'bad' : '' }, STATUS[it.status])));
+      }
+
+      const { data: prior } = await sb.from('offerings').select('id').eq('week_date', week.value).eq('channel', 'online').limit(1);
+      const save = h('button', { disabled: blocked || !count || !week.value }, `저장 (${count}건, ${won(total)})`);
+      save.addEventListener('click', async () => {
+        save.disabled = true;
+        try {
+          const rows = results.flatMap((r) => r.rows).map((r) => ({ ...r, week_date: week.value }));
+          const label = files.length === 1 ? files[0].name : `은행 ${files.length}개: ${files.map((x) => x.name.replace(/\.[^.]+$/, '')).join(', ')}`;
+          const ps = files.map((x) => x.parsed?.periodStart).filter(Boolean).sort();
+          const res = await saveRows({ kind: 'online', fileName: label.slice(0, 200), periodStart: ps[0] ?? null, periodEnd: ends[ends.length - 1] ?? null, rows });
+          out.replaceChildren(h('p', {}, `저장했습니다. 새로 들어간 내역 ${res.inserted}건` + (res.duplicate ? `, 이미 있던 내역 ${res.duplicate}건은 건너뛰었습니다.` : '.')));
+          file.value = '';
+          toast('은행 거래내역 업로드 완료');
+          onSaved();
+        } catch (e) { save.disabled = false; fail(e); }
+      });
+
+      view.replaceChildren(...[
+        periods.length > 1 ? h('p', { class: 'error' }, `파일마다 조회기간이 다릅니다: ${periods.join(' / ')}`) : null,
+        h('div', { class: 'table-wrap compact' }, h('table', {},
+          h('tr', {}, ['파일', '항목', '조회기간', '온라인', '금액', '창구(제외)'].map((t) => h('th', {}, t))),
+          fileRows,
+          h('tr', { class: 'sum' }, h('th', { colspan: '3' }, '합계'), h('td', { class: 'num' }, `${count}건`), h('td', { class: 'num' }, won(total)), h('td', {})))),
+        prior?.length ? h('p', { class: 'error' }, '이 주일에는 이미 온라인 내역이 저장돼 있습니다. 같은 내역을 다른 파일(온라인 집계 엑셀 등)로 올린 적이 있다면 이중으로 잡히니, 아래 "최근 업로드"에서 먼저 취소하세요. 같은 은행 파일을 다시 올리는 것은 자동으로 건너뜁니다.') : null,
+        review.length ? h('div', {},
+          h('h3', { style: 'margin:12px 0 4px;font-size:15px' }, `확인할 입금 ${review.length}건`),
+          h('p', { class: 'muted' }, '체크된 줄만 저장합니다. 번호가 없는 입금자는 안내문자 탭의 "헌금번호 미기재 입금자"로 불러올 수 있습니다.'),
+          h('div', { class: 'table-wrap compact' }, h('table', {},
+            h('tr', {}, ['넣기', '항목', '일자', '입금자명', '금액', '헌금번호', '확인'].map((t) => h('th', {}, t))), review))) : null,
+        h('div', { class: 'row', style: 'margin-top:8px' }, save),
+      ].filter(Boolean));
+    }
+    out.replaceChildren(h('label', {}, '집계 주일 (이 주의 정산에 들어갑니다)', week), view);
+    await draw();
+  }
+
+  return h('section', { class: 'card' },
+    h('h2', {}, '온라인 헌금 (은행 거래내역)'),
+    h('p', { class: 'muted' }, "항목별 통장의 '입출금거래내역' 엑셀(건축, 십일조, 주일 ...)을 여러 개 한꺼번에 고르세요. 파일 이름으로 항목을 정하고, 거래종류가 '창구'인 입금(주일 현금)과 출금은 빼고 온라인 입금만 저장합니다."),
+    h('label', {}, '파일 (.xls, 여러 개 선택 가능)', file),
+    out);
 }
 
 async function loadHistory(box) {
