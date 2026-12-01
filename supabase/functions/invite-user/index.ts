@@ -21,17 +21,29 @@ const ROLES = ['admin', 'clerk', 'viewer', 'pending'];
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  console.log('[invite-user] 요청 도착', req.method);
   if (req.method !== 'POST') return reply(405, { error: 'POST 만 됩니다' });
   try {
-    const url = Deno.env.get('SUPABASE_URL')!;
-    const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
+    const url = Deno.env.get('SUPABASE_URL');
+    const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    if (!url || !key) {
+      console.error('[invite-user] 환경변수 없음', { url: !!url, key: !!key });
+      return reply(500, { error: '서버 함수에 SUPABASE_SERVICE_ROLE_KEY 가 없습니다. Edge Functions > Secrets 를 확인하세요.' });
+    }
+    const admin = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 
     // 1) 부른 사람이 로그인한 관리자인지 확인
     const jwt = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
     const { data: who, error: whoErr } = await admin.auth.getUser(jwt);
-    if (whoErr || !who?.user) return reply(401, { error: '로그인 정보가 없습니다. 다시 로그인하세요.' });
-    const { data: me } = await admin.from('profiles').select('role').eq('id', who.user.id).single();
-    if (me?.role !== 'admin') return reply(403, { error: '관리자만 계정을 만들 수 있습니다.' });
+    if (whoErr || !who?.user) {
+      console.error('[invite-user] 로그인 확인 실패', { hasToken: jwt.length > 0, tokenParts: jwt.split('.').length, err: whoErr?.message });
+      return reply(401, { error: `로그인 확인 실패: ${whoErr?.message || '로그인 정보가 전달되지 않았습니다'} (로그아웃 후 다시 로그인해 보세요)` });
+    }
+    const { data: me, error: meErr } = await admin.from('profiles').select('role').eq('id', who.user.id).single();
+    if (me?.role !== 'admin') {
+      console.error('[invite-user] 관리자 아님', { user: who.user.id, role: me?.role, err: meErr?.message });
+      return reply(403, { error: `관리자만 계정을 만들 수 있습니다. (현재 역할: ${me?.role ?? '확인 못 함'}${meErr ? ', ' + meErr.message : ''})` });
+    }
 
     // 2) 입력 확인
     const b = await req.json().catch(() => ({}));
@@ -43,6 +55,7 @@ Deno.serve(async (req) => {
     // 3) 링크 만들기 (invite 는 계정도 함께 만든다. 메일은 보내지 않음)
     const { data, error } = await admin.auth.admin.generateLink({ type: mode, email });
     if (error) {
+      console.error('[invite-user] 링크 만들기 실패', error.message);
       const m = error.message || '';
       if (/already|registered|exists/i.test(m)) return reply(409, { error: '이미 가입된 이메일입니다. 목록에서 그 사용자의 "링크 재발급"을 누르세요.', code: 'exists' });
       if (/not found|no user/i.test(m)) return reply(404, { error: '그 이메일로 된 계정이 없습니다.' });
