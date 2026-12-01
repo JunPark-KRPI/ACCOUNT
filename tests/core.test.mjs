@@ -299,4 +299,13 @@ test('은행 거래내역: 창구·출금·캐시백 제외, 번호/이름 확�
   // 사용자가 캐시백 줄을 넣기로 고르면 들어간다
   const r2 = bankToOfferings(p, { category: cat, weekDate: '2026-11-29', members, include: new Map([[14, true]]) });
   assert.equal(r2.rows.length, 6);
+  // 같은 이름이 둘이면 고를 때까지 번호를 비워 둔다
+  const twins = [...members, { offering_no: 44, name: '라성도' }, { offering_no: 55, name: '라성도' }];
+  const r3 = bankToOfferings(p, { category: cat, weekDate: '2026-11-29', members: twins });
+  const amb = r3.items.find((i) => i.memo === '라성도');
+  assert.equal(amb.status, 'ambiguous');
+  assert.equal(amb.candidates.length, 2);
+  assert.equal(r3.rows.find((x) => x.donor_name === '라성도').offering_no, null);
+  const r4 = bankToOfferings(p, { category: cat, weekDate: '2026-11-29', members: twins, pick: new Map([[amb.line, 55]]) });
+  assert.equal(r4.rows.find((x) => x.donor_name === '라성도').offering_no, 55);
 });

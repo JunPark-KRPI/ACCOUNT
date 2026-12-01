@@ -5,7 +5,7 @@ let h, won, sb, toast, fail, readSheetRows;
 export function setupUpload(deps) { ({ h, won, sb, toast, fail, readSheetRows } = deps); }
 
 const KIND = { online: '온라인', cash: '오프라인(현금)', members: '헌금번호' };
-const STATUS = { new: '명단에 없는 번호', mismatch: '번호와 이름이 명단과 다름', byname: '번호 없음 → 이름으로 찾음', nonumber: '번호 없음 · 명단에서 못 찾음', excluded: '헌금 아님(캐시백·이자 등)' };
+const STATUS = { new: '명단에 없는 번호', mismatch: '번호와 이름이 명단과 다름', byname: '번호 없음 → 이름으로 찾음', ambiguous: '번호 없음 · 같은 이름이 여럿 (골라 주세요)', nonumber: '번호 없음 · 명단에서 못 찾음', excluded: '헌금 아님(캐시백·이자 등)' };
 
 export async function renderUpload(root) {
   const { data: cats, error } = await sb.from('categories').select('*').order('sort_order');
@@ -118,7 +118,7 @@ async function saveRows({ kind, fileName, periodStart, periodEnd, rows, skippedO
 async function fetchMembers() {
   const out = [];
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await sb.from('members').select('offering_no,name').range(from, from + 999);
+    const { data, error } = await sb.from('members').select('offering_no,name,zone,affiliation').range(from, from + 999);
     if (error) throw error;
     out.push(...data);
     if (data.length < 1000) return out.filter((m) => m.offering_no != null);
@@ -142,11 +142,15 @@ function bankCard(categories, onSaved) {
       try {
         const parsed = parseBankSheet(await readSheetRows(f));
         files.push({ name: f.name, parsed, category: bankCategoryFromFileName(f.name, categories), error: parsed.errors[0] ? `${parsed.errors[0].line}번째 줄: ${parsed.errors[0].message}` : null });
-      } catch (e) { files.push({ name: f.name, error: e.message }); }
+      } catch (e) { files.push({ name: f.name, notBank: true, error: e.message }); }
     }
+    const skippedFiles = files.filter((x) => x.notBank);
+    files.splice(0, files.length, ...files.filter((x) => !x.notBank));
+    if (!files.length) return out.replaceChildren(h('p', { class: 'error' }, '고른 파일 중에 은행 입출금거래내역 파일이 없습니다. (' + skippedFiles.map((x) => x.name).join(', ') + ')'));
     const ends = files.map((x) => x.parsed?.periodEnd).filter(Boolean).sort();
     const week = h('input', { type: 'date', value: ends.length ? settlementSunday(ends[ends.length - 1]) : '' });
     const include = new Map(); // `${파일}#${줄}` → 넣을지
+    const pick = new Map();    // `${파일}#${줄}` → 동명이인 중 고른 헌금번호
     const view = h('div');
     week.addEventListener('change', () => draw().catch(fail));
 
@@ -154,8 +158,8 @@ function bankCard(categories, onSaved) {
       let total = 0, count = 0;
       const results = files.map((x) => {
         if (x.error || !x.category) return { x, rows: [], items: [], skipped: null };
-        const inc = new Map([...include].filter(([k]) => k.startsWith(x.name + '#')).map(([k, v]) => [Number(k.split('#').pop()), v]));
-        const r = bankToOfferings(x.parsed, { category: x.category, weekDate: week.value, members, include: inc });
+        const mine = (m) => new Map([...m].filter(([k]) => k.startsWith(x.name + '#')).map(([k, v]) => [Number(k.split('#').pop()), v]));
+        const r = bankToOfferings(x.parsed, { category: x.category, weekDate: week.value, members, include: mine(include), pick: mine(pick) });
         total += r.rows.reduce((a, b) => a + b.amount, 0); count += r.rows.length;
         return { x, ...r };
       });
@@ -185,12 +189,26 @@ function bankCard(categories, onSaved) {
         review.push(h('tr', {},
           h('td', {}, cb), h('td', {}, x.category?.name || x.name), h('td', { style: 'white-space:nowrap' }, it.date),
           h('td', {}, it.memo), h('td', { class: 'num' }, won(it.amount)),
-          h('td', {}, it.no != null ? `${it.no}번 ${it.name}` : '-'),
+          h('td', {}, it.candidates ? candidatePicker(it, key) : it.no != null ? `${it.no}번 ${it.name}` : '-'),
           h('td', { class: it.status === 'nonumber' || it.status === 'mismatch' ? 'bad' : '' }, STATUS[it.status])));
       }
 
+      function candidatePicker(it, key) {
+        const sel = h('select', { style: 'min-width:160px' }, h('option', { value: '' }, '번호 없이 저장'),
+          it.candidates.map((m) => h('option', { value: String(m.offering_no) }, `${m.offering_no}번 ${m.name}` + ([m.zone && `구역 ${m.zone}`, m.affiliation].filter(Boolean).length ? ` (${[m.zone && `구역 ${m.zone}`, m.affiliation].filter(Boolean).join(', ')})` : ''))));
+        sel.value = it.no != null ? String(it.no) : '';
+        sel.addEventListener('change', () => { if (sel.value) pick.set(key, Number(sel.value)); else pick.delete(key); draw().catch(fail); });
+        return sel;
+      }
+
       const { data: prior } = await sb.from('offerings').select('id').eq('week_date', week.value).eq('channel', 'online').limit(1);
-      const save = h('button', { disabled: blocked || !count || !week.value }, `저장 (${count}건, ${won(total)})`);
+      const why = [
+        ...files.filter((x) => x.error).map((x) => `${x.name}: ${x.error}`),
+        ...files.filter((x) => !x.error && !x.category).map((x) => `${x.name}: 어느 항목 통장인지 정해 주세요 (표의 '항목' 칸).`),
+        !week.value ? '집계 주일을 정해 주세요.' : null,
+        !count && !blocked ? '저장할 온라인 입금이 없습니다.' : null,
+      ].filter(Boolean);
+      const save = h('button', { disabled: why.length > 0 }, `저장 (${count}건, ${won(total)})`);
       save.addEventListener('click', async () => {
         save.disabled = true;
         try {
@@ -218,9 +236,11 @@ function bankCard(categories, onSaved) {
           h('div', { class: 'table-wrap compact' }, h('table', {},
             h('tr', {}, ['넣기', '항목', '일자', '입금자명', '금액', '헌금번호', '확인'].map((t) => h('th', {}, t))), review))) : null,
         h('div', { class: 'row', style: 'margin-top:8px' }, save),
+        why.length ? h('ul', { class: 'error' }, why.map((w) => h('li', {}, w))) : null,
       ].filter(Boolean));
     }
-    out.replaceChildren(h('label', {}, '집계 주일 (이 주의 정산에 들어갑니다)', week), view);
+    out.replaceChildren(
+      skippedFiles.length ? h('p', { class: 'muted' }, `은행 거래내역이 아니라서 뺀 파일: ${skippedFiles.map((x) => x.name).join(', ')}`) : '',h('label', {}, '집계 주일 (이 주의 정산에 들어갑니다)', week), view);
     await draw();
   }
 

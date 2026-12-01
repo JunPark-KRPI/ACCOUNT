@@ -614,9 +614,10 @@ export function parseBankSheet(rows) {
  * @param members [{offering_no, name}] 헌금번호 명단 (이름으로 번호 찾기, 번호·이름 확인용)
  * @param include 확인이 필요한 줄 중 사용자가 넣기로/빼기로 고른 것: Map(line → bool)
  * @returns {rows, items:[{line,date,amount,memo,status,no,name,included}], skipped:{counter,withdrawal,outOfPeriod}}
- *  status: ok | new(명단에 없는 번호) | mismatch(번호와 이름이 명단과 다름) | byname(이름으로 번호를 찾음) | nonumber | excluded(캐시백·이자 등)
+ *  status: ok | new(명단에 없는 번호) | mismatch(번호와 이름이 명단과 다름) | byname(이름으로 번호를 찾음)
+ *          | ambiguous(같은 이름이 여럿: pick 으로 고름) | nonumber | excluded(캐시백·이자 등)
  */
-export function bankToOfferings(parsed, { category, weekDate, members = [], include = new Map() }) {
+export function bankToOfferings(parsed, { category, weekDate, members = [], include = new Map(), pick = new Map() }) {
   const byNo = new Map(members.map((m) => [m.offering_no, m]));
   const byName = new Map();
   for (const m of members) { const k = norm(m.name); byName.set(k, [...(byName.get(k) || []), m]); }
@@ -628,7 +629,7 @@ export function bankToOfferings(parsed, { category, weekDate, members = [], incl
     if (norm(r.type) === '창구') { skipped.counter.push(r); continue; }
     if ((parsed.periodStart && r.date < parsed.periodStart) || (parsed.periodEnd && r.date > parsed.periodEnd)) { skipped.outOfPeriod.push(r); continue; }
     const p = parseBankMemo(r.memo);
-    let no = p.no, status = 'ok';
+    let no = p.no, status = 'ok', candidates = null;
     if (BANK_SKIP_MEMO.test(r.memo)) { status = 'excluded'; no = null; }
     else if (no != null) {
       const m = byNo.get(no);
@@ -636,11 +637,13 @@ export function bankToOfferings(parsed, { category, weekDate, members = [], incl
       else if (p.name && !sameName(m.name, p.name)) status = 'mismatch';
     } else {
       const hit = p.name ? byName.get(norm(p.name)) || [] : [];
-      if (hit.length === 1) { no = hit[0].offering_no; status = 'byname'; } else status = 'nonumber';
+      if (hit.length === 1) { no = hit[0].offering_no; status = 'byname'; }
+      else if (hit.length > 1) { status = 'ambiguous'; candidates = hit; no = pick.get(r.line) ?? null; }
+      else status = 'nonumber';
     }
     const included = include.has(r.line) ? include.get(r.line) : status !== 'excluded';
     const name = p.name || (no != null && byNo.get(no)?.name) || r.memo;
-    items.push({ line: r.line, date: r.date, time: r.time, type: r.type, amount: r.deposit, memo: r.memo, status, no, name, included });
+    items.push({ line: r.line, date: r.date, time: r.time, type: r.type, amount: r.deposit, memo: r.memo, status, no, name, included, candidates });
     if (!included) continue;
     const base = ['bank', category.code, r.date, r.time, r.deposit, r.balance ?? '', norm(r.memo)].join('|');
     const n = (seen.get(base) || 0) + 1;
