@@ -557,7 +557,7 @@ async function renderSettlement(root) {
     const node = which === 'weekly' ? weeklyTable(d, sel.value) : buildingTable(await building(d, sel.value));
     out.replaceChildren(node,
       h('div', { class: 'row no-print', style: 'margin-top:12px' },
-        h('button', { class: 'secondary', onclick: () => window.print() }, '인쇄 / PDF 저장')));
+        h('button', { class: 'secondary', onclick: () => toast('미리보기 창에서는 인쇄가 막혀 있습니다. PC의 실제 프로그램(localhost:8000)에서 눌러 주세요.') }, '인쇄 / PDF 저장')));
   };
   root.append(h('section', { class: 'card no-print' },
     h('h2', {}, '정산'),
