@@ -2638,11 +2638,21 @@ const ROLE_LABEL = { admin: '관리자', clerk: '집계부(입력·수정)', vie
 async function makeJoinLink(body) {
   const { data, error } = await sb.functions.invoke('invite-user', { body });
   if (error) {
-    let msg = error.message || String(error), status = error.context?.status;
-    try { const j = await error.context.json(); if (j?.error) return { error: j.error, code: j.code }; } catch { /* 본문 없음 */ }
-    if (status === 404 || /failed to send|fetch/i.test(msg))
-      msg = '초대 링크를 만드는 서버 함수(invite-user)가 아직 Supabase 에 없습니다. 안내에 따라 Edge Function 을 먼저 배포하세요.';
-    return { error: msg };
+    // 함수가 돌려준 실제 내용(상태 번호·오류 문구)을 읽어 원인을 보여 준다
+    const res = error.context;
+    const status = res?.status;
+    let body = '', j = null;
+    try { body = await res.text(); j = JSON.parse(body); } catch { /* JSON 아님 */ }
+    if (j?.error) return { error: j.error, code: j.code };
+    const detail = String(j?.message || j?.msg || j?.code || body || error.message || error).slice(0, 300);
+    let hint = '';
+    if (status === 404 || /failed to send|fetch/i.test(error.message || ''))
+      hint = '초대 링크를 만드는 서버 함수(invite-user)가 Supabase 에 없거나 이름이 다릅니다. Edge Functions 에서 이름이 정확히 invite-user 인지 확인하세요.';
+    else if (status === 401)
+      hint = 'Supabase 가 로그인 정보를 거절했습니다. Edge Functions > invite-user > Details(설정)에서 "Verify JWT"(JWT 확인)를 끄고 저장한 뒤 다시 눌러 보세요. 관리자 확인은 함수 안에서 따로 하므로 꺼도 안전합니다.';
+    else if (/BOOT_ERROR|WORKER_ERROR|failed to start/i.test(detail) || status === 503 || status === 546)
+      hint = '서버 함수가 시작하지 못했습니다. 붙여 넣은 코드가 잘렸을 수 있습니다. invite-user 의 Logs 에서 빨간 줄을 확인하거나, index.ts 전체를 다시 붙여 넣고 Deploy 하세요.';
+    return { error: `${hint ? hint + ' ' : ''}(서버 응답 ${status ?? '-'}: ${detail})` };
   }
   if (data?.error) return { error: data.error, code: data.code };
   const link = `${location.origin}${location.pathname}#join=${encodeURIComponent(data.token_hash)}&t=${data.type}`;
