@@ -67,6 +67,8 @@ td.mid { text-align: center; }
 .right { text-align: right; }
 tr.sum th, tr.sum td { background: #fff7c2; font-weight: 700; }
 th.grp { background: #e3ecdf; }
+.report td.tot, .report th.tot { background: #fff8d6; font-weight: 700; }
+.report td.tot, .report th.tot, tr.sum th, tr.sum td, th.grp { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 
 /* 인쇄: 보고서만 */
 @media print {
@@ -983,15 +985,17 @@ function weeklyTable(d, weekDate) {
 
 function buildingTable(r) {
   const yearRows = (blk, suffix) => blk.byYear.map((y) =>
-    h('tr', {}, h('td', {}, `${y.year}' ${suffix}`), num(won(y.total)), num(won(y.online)), num(won(y.cash))));
-  const row = (label, a, b, c) => h('tr', {}, h('td', {}, label), num(a), num(b ?? ''), num(c ?? ''));
+    h('tr', {}, h('td', {}, `${y.year}' ${suffix}`), tot(won(y.total)), num(won(y.online)), num(won(y.cash))));
+  // 보고 자료용: 총합금액 열은 옅은 노란 음영 + 굵은 글씨
+  const tot = (v) => h('td', { class: 'num tot' }, v);
+  const row = (label, a, b, c) => h('tr', {}, h('td', {}, label), tot(a), num(b ?? ''), num(c ?? ''));
   const head = (t) => h('tr', {}, h('th', { colspan: '4', class: 'grp' }, t));
   const B = r.building, T = r.total, R = r.retreat;
   return h('section', { class: 'card report' },
     h('h2', { class: 'report-title' }, '건축헌금내역'),
     h('p', { class: 'muted right' }, `집계일자: ${r.weekDate}`),
     h('div', { class: 'table-wrap' }, h('table', {},
-      h('tr', {}, h('th', {}, '항목'), h('th', {}, '총합금액'), h('th', {}, '은행입금'), h('th', {}, '직접입금')),
+      h('tr', {}, h('th', {}, '항목'), h('th', { class: 'tot' }, '총합금액'), h('th', {}, '은행입금'), h('th', {}, '직접입금')),
       head('건축헌금'),
       row('작정액', won(B.pledge)),
       row('현재 누계금액', won(B.cumulative.total), won(B.cumulative.online), won(B.cumulative.cash)),

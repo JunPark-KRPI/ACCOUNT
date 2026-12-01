@@ -255,7 +255,10 @@ begin
   insert into public.audit_log (table_name, row_id, action, old_data, new_data)
   values (
     tg_table_name,
-    coalesce((case when tg_op = 'DELETE' then old.id else new.id end)::text, ''),
+    -- id 열이 없는 표(campaigns: category_id, app_settings: key)도 있으므로 jsonb 로 꺼낸다
+    coalesce((case when tg_op = 'DELETE' then to_jsonb(old) else to_jsonb(new) end) ->> 'id',
+             (case when tg_op = 'DELETE' then to_jsonb(old) else to_jsonb(new) end) ->> 'category_id',
+             (case when tg_op = 'DELETE' then to_jsonb(old) else to_jsonb(new) end) ->> 'key', ''),
     tg_op,
     case when tg_op in ('UPDATE','DELETE') then to_jsonb(old) end,
     case when tg_op in ('UPDATE','INSERT') then to_jsonb(new) end
@@ -409,6 +412,14 @@ revoke execute on function public.log_access(text, text) from anon, public;
 -- 기록 표는 화면에서 직접 쓰거나 지울 수 없다 (트리거와 log_access 만 쓴다)
 revoke insert, update, delete on public.audit_log, public.access_log from authenticated;
 revoke all on all tables in schema public from anon;
+
+-- ---------------------------------------------------------------------
+-- 11-2. 기본값 채우기 (수정 기록 트리거가 준비된 뒤에 실행)
+-- ---------------------------------------------------------------------
+-- 건축헌금 작정액: 2026-11-29 보고서(남은 금액 767,784,459 + 2023~2026 합계 3,063,915,541 = 3,831,700,000, 진행비율 79.96%)
+-- 비어 있을 때만 채운다 (나중에 바꾼 값은 다시 실행해도 덮어쓰지 않음)
+update public.campaigns set pledge_amount = 3831700000
+where pledge_amount is null and category_id = (select id from public.categories where code = 'building');
 
 -- ---------------------------------------------------------------------
 -- 12. 첫 관리자 지정

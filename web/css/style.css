@@ -64,6 +64,8 @@ td.mid { text-align: center; }
 .right { text-align: right; }
 tr.sum th, tr.sum td { background: #fff7c2; font-weight: 700; }
 th.grp { background: #e3ecdf; }
+.report td.tot, .report th.tot { background: #fff8d6; font-weight: 700; }
+.report td.tot, .report th.tot, tr.sum th, tr.sum td, th.grp { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 
 /* 인쇄: 보고서만 */
 @media print {
