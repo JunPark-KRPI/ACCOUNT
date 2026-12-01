@@ -64,7 +64,7 @@ ${css}</style>
     <select id="preview-role">
       <option value="admin">관리자</option><option value="clerk">집계부</option>
       <option value="viewer">임원</option><option value="pending">승인 대기</option>
-      <option value="link:invite">초대 메일 링크로 들어옴</option><option value="link:recovery">비밀번호 재설정 링크로 들어옴</option>
+      <option value="link:invite">초대 링크를 받은 사람 화면</option><option value="link:recovery">재발급 링크를 받은 사람 화면</option>
     </select>
   </label>
 </div>

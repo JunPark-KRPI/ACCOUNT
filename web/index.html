@@ -14,6 +14,8 @@
     (function () {
       var q = new URLSearchParams(location.hash.slice(1));
       window.__authLink = { type: q.get('type'), error: q.get('error_code') || q.get('error'), errorText: q.get('error_description') };
+      // 관리자가 '사용자 목록'에서 만들어 보낸 링크: #join=토큰&t=invite|recovery (누르고 저장할 때 토큰을 씀)
+      if (q.get('join')) window.__authLink = { join: q.get('join'), type: q.get('t') === 'recovery' ? 'recovery' : 'invite' };
     })();
   </script>
 </head>

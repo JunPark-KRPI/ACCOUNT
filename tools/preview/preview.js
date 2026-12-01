@@ -155,11 +155,27 @@ function mockClient() {
       if (fn === 'log_access') db.access_log.push({ id: ++seq, user_id: 'u1', screen: args.p_screen, detail: args.p_detail, viewed_at: new Date().toISOString() });
       return Promise.resolve({ data: null, error: null });
     },
+    functions: {
+      // 미리보기: 초대 링크 서버 함수 흉내 (실제 토큰 아님)
+      invoke: async (name, { body }) => {
+        if (body.mode === 'invite') {
+          if (db.profiles.some((p) => p.email === body.email)) return { data: { error: '이미 가입된 이메일입니다. 목록에서 그 사용자의 "링크 재발급"을 누르세요.', code: 'exists' }, error: null };
+          const row = { id: 'u' + (db.profiles.length + 10), email: body.email, role: body.role, display_name: body.display_name || null, affiliation: body.affiliation || null, created_at: new Date().toISOString() };
+          db.profiles.push(row); audit('profiles', 'INSERT', null, row);
+        }
+        return { data: { token_hash: 'demo-' + Math.random().toString(36).slice(2, 10), type: body.mode, email: body.email }, error: null };
+      },
+    },
     auth: {
       getSession: async () => ({ data: { session } }),
       signInWithPassword: async () => { session = { user: { id: 'u1', email: 'demo@church.kr' } }; return { error: null }; },
       updateUser: async () => ({ data: {}, error: null }),
       resetPasswordForEmail: async () => ({ data: {}, error: null }),
+      verifyOtp: async ({ token_hash }) => {
+        if (token_hash === 'used') return { data: {}, error: { message: 'Email link is invalid or has expired' } };
+        session = { user: { id: 'u1', email: 'demo@church.kr' } }; return { data: { session }, error: null };
+      },
+      _setSession: (v) => { session = v; },
       signOut: async () => { session = null; listeners.forEach((f) => f('SIGNED_OUT')); },
       onAuthStateChange: (f) => listeners.push(f),
     },
@@ -185,7 +201,8 @@ const roleSel = document.getElementById('preview-role');
 roleSel.addEventListener('change', () => {
   if (roleSel.value.startsWith('link:')) {
     // 메일 링크로 들어온 상황 흉내: 초대받은 사람은 승인 대기 상태
-    window.__authLink = { type: roleSel.value.slice(5) };
+    window.__authLink = { join: 'demo', type: roleSel.value.slice(5) };
+    sb.auth._setSession(null);
     db.profiles.find((p) => p.id === 'u1').role = roleSel.value === 'link:invite' ? 'pending' : 'admin';
     return boot().catch(fail);
   }
