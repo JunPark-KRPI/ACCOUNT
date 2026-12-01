@@ -185,6 +185,19 @@ test('작정액이 비어 있으면 남은 금액·진행률은 비워 둔다', 
   assert.equal(r.retreat.remaining, null);
 });
 
+test('참여인원: 성도 × 헌금일자 기준', () => {
+  const b = cid('building');
+  const row = (member_id, tx_date, channel, category_id = b) => ({ week_date: WEEK, tx_date, channel, category_id, member_id, amount: 10_000 });
+  const rows = [
+    row(1, '2026-11-29', 'online'), row(1, '2026-11-29', 'cash'),   // 같은 날 온라인+현금 → 1
+    row(1, '2026-11-26', 'online'),                                 // 같은 주 다른 날 → +1
+    row(2, '2026-11-29', 'cash'), row(2, '2026-11-29', 'cash', cid('tithe')), // 같은 날 여러 항목
+  ];
+  const r = buildingReport({ offerings: rows, yearlyTotals: [], campaigns: [], buildingId: b, retreatId: cid('retreat'), weekDate: WEEK });
+  assert.equal(r.building.participants, 3); // 1@29, 1@26, 2@29
+  assert.equal(r.total.participants, 3);    // 전체 헌금도 같은 기준 (2번 성도는 29일 1회)
+});
+
 test('보조 함수', () => {
   assert.equal(matchCategory(categories, ' 교회학교 후원회비 ').code, 'school');
   assert.equal(parseAmount('-'), 0);

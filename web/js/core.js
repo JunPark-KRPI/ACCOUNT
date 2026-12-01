@@ -16,11 +16,17 @@ export function donorKey(o) {
   return null; // 무명: 인원에 포함하지 않음
 }
 
-function distinctDonors(rows) {
+/**
+ * 참여인원 = (성도, 헌금일자) 조합의 개수
+ * - 같은 날 여러 항목·온라인+현금으로 내도 1
+ * - 같은 주라도 다른 날 또 내면 그날 몫으로 1 추가
+ * 헌금일자(tx_date)가 없으면 집계 주일(week_date)을 쓴다.
+ */
+function participantCount(rows) {
   const s = new Set();
   for (const r of rows) {
     const k = donorKey(r);
-    if (k) s.add(k);
+    if (k) s.add(k + '@' + (r.tx_date || r.week_date));
   }
   return s.size;
 }
@@ -96,7 +102,7 @@ function blockFor({ offerings, yearlyTotals, categoryId, weekDate, years }) {
   };
   return {
     week: { online: weekOnline, cash: weekCash, total: weekOnline + weekCash },
-    participants: distinctDonors(week),
+    participants: participantCount(week),
     byYear: [...byYear].sort((a, b) => b.year - a.year), // 보고서는 최근 연도가 위
     cumulative,
   };
