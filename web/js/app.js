@@ -1,8 +1,9 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
-import { parseMemberSheet } from './core.js';
 import { setupReports, renderDashboard, renderSettlement } from './reports.js';
 import { setupUpload, renderUpload } from './upload.js';
+import { setupLookup, renderLookup } from './lookup.js';
+import { setupCount, renderCount } from './count.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const $ = (s) => document.querySelector(s);
@@ -32,7 +33,7 @@ function fail(error) {
   console.error(error);
   toast('오류: ' + (error?.message || error));
 }
-const won = (n) => (n == null ? '-' : '₩' + Number(n).toLocaleString('ko-KR'));
+const won = (n) => (n == null ? '-' : (n < 0 ? '-₩' : '₩') + Math.abs(Number(n)).toLocaleString('ko-KR'));
 const can = (...roles) => roles.includes(me?.role);
 
 async function firstSheet(file) {
@@ -40,11 +41,6 @@ async function firstSheet(file) {
   const XLSX = await import('https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs');
   const wb = XLSX.read(await file.arrayBuffer(), { cellDates: false });
   return { XLSX, ws: wb.Sheets[wb.SheetNames[0]] };
-}
-/** 첫 줄을 머리글로 한 객체 배열 */
-async function readSheet(file) {
-  const { XLSX, ws } = await firstSheet(file);
-  return XLSX.utils.sheet_to_json(ws, { defval: '' });
 }
 /** 시트 전체를 2차원 배열로 (머리글 위치가 정해지지 않은 서식용) */
 async function readSheetRows(file) {
@@ -93,9 +89,10 @@ document.querySelectorAll('.logout').forEach((b) =>
 // ---------- 탭 ----------
 const TABS = [
   { key: 'dashboard', label: '대시보드', roles: ['admin', 'clerk', 'viewer'], render: renderDashboard },
+  { key: 'count', label: '헌금 정산', roles: ['admin', 'clerk'], render: renderCount },
   { key: 'settle', label: '정산', roles: ['admin', 'clerk', 'viewer'], render: renderSettlement },
-  { key: 'upload', label: '헌금 업로드', roles: ['admin', 'clerk'], render: renderUpload },
-  { key: 'members', label: '헌금번호·성도 검색', roles: ['admin', 'clerk', 'viewer'], render: renderMembers },
+  { key: 'upload', label: '파일 업로드', roles: ['admin', 'clerk'], render: renderUpload },
+  { key: 'lookup', label: '헌금번호 조회', roles: ['admin', 'clerk', 'viewer'], render: renderLookup },
   { key: 'categories', label: '헌금 항목', roles: ['admin', 'clerk'], render: renderCategories },
   { key: 'users', label: '사용자 권한', roles: ['admin'], render: renderUsers },
 ];
@@ -116,73 +113,6 @@ function open(tab) {
 
 // ---------- 헌금번호 업로드 + 성도 검색 (요구 7, 8) ----------
 
-async function renderMembers(root) {
-  const result = h('div', { class: 'table-wrap' });
-  const q = h('input', { type: 'search', placeholder: '이름 일부 입력' });
-  const search = async () => {
-    const term = q.value.trim();
-    if (!term) return result.replaceChildren();
-    const { data, error } = await sb.from('members').select('*').ilike('name', `%${term}%`).order('name').limit(100);
-    if (error) return fail(error);
-    result.replaceChildren(
-      data.length === 0 ? h('p', { class: 'muted' }, '검색 결과가 없습니다.') :
-      h('table', {},
-        h('tr', {}, ['헌금번호', '이름', '구역', '소속', '성별', '전화번호'].map((t) => h('th', {}, t))),
-        data.map((m) => h('tr', {},
-          h('td', { class: 'num' }, m.offering_no ?? '-'), h('td', {}, m.name),
-          h('td', {}, m.zone || '-'), h('td', {}, m.affiliation || '-'),
-          h('td', {}, m.gender === 'M' ? '남' : m.gender === 'F' ? '여' : '-'), h('td', {}, m.phone || '-'))))
-    );
-  };
-  q.addEventListener('keydown', (e) => e.key === 'Enter' && search());
-
-  root.append(h('section', { class: 'card' },
-    h('h2', {}, '성도 검색'),
-    h('div', { class: 'row' }, h('label', {}, '이름', q), h('button', { onclick: search }, '검색')),
-    h('p', { class: 'muted' }, '헌금내역 조회는 2단계(헌금 업로드)에서 이 화면에 추가됩니다.'),
-    result));
-
-  if (!can('admin', 'clerk')) return;
-  const file = h('input', { type: 'file', accept: '.xlsx,.xls', id: 'up-members' });
-  const out = h('div');
-  file.addEventListener('change', () => previewMembers().catch((e) => out.replaceChildren(h('p', { class: 'error' }, e.message))));
-  async function previewMembers() {
-    const f = file.files[0];
-    if (!f) return out.replaceChildren();
-    out.replaceChildren(h('p', { class: 'muted' }, '파일을 읽는 중...'));
-    const p = parseMemberSheet(await readSheetRows(f));
-    const notes = [];
-    if (p.skipped.noName) notes.push(`이름이 비어 있는 번호 ${p.skipped.noName}개는 건너뜁니다.`);
-    if (p.skipped.noNumber) notes.push(`헌금번호가 없는 줄 ${p.skipped.noNumber}개는 건너뜁니다.`);
-    for (const c of p.conflicts) notes.push(`${c.no}번이 ${c.lines.join('번째, ')}번째 줄에 두 번 있습니다. 먼저 나온 줄만 저장합니다.`);
-    const save = h('button', { disabled: !p.members.length }, `저장 (${p.members.length}명)`);
-    save.addEventListener('click', async () => {
-      save.disabled = true;
-      try {
-        const now = new Date().toISOString();
-        const rows = p.members.map((m) => ({ ...m, updated_at: now }));
-        for (let i = 0; i < rows.length; i += 500) {
-          const { error } = await sb.from('members').upsert(rows.slice(i, i + 500), { onConflict: 'offering_no' });
-          if (error) throw error;
-        }
-        await sb.from('uploads').insert({ kind: 'members', file_name: f.name, row_count: rows.length });
-        out.replaceChildren(h('p', {}, `${rows.length}명을 저장했습니다. 같은 헌금번호가 이미 있으면 새 내용으로 바뀌었습니다.`));
-        file.value = '';
-        toast('헌금번호 업로드 완료');
-      } catch (e) { save.disabled = false; fail(e); }
-    });
-    out.replaceChildren(...[
-      h('p', {}, `저장할 성도 ${p.members.length}명 · 읽은 열: 헌금번호, 이름${p.present.length ? ', ' + p.present.map((k) => ({ zone: '구역', affiliation: '소속', gender: '성별', phone: '전화번호' })[k]).join(', ') : ''}`),
-      notes.length ? h('ul', { class: 'muted' }, notes.map((n) => h('li', {}, n))) : null,
-      h('div', { class: 'row' }, save),
-    ].filter(Boolean));
-  }
-  root.append(h('section', { class: 'card' },
-    h('h2', {}, '헌금번호 기장파일 업로드'),
-    h('p', { class: 'muted' }, '필수 열: 헌금번호, 이름. 있으면 함께 읽는 열: 구역, 소속, 성별, 전화번호. 같은 헌금번호가 있으면 새 내용으로 바뀝니다.'),
-    h('label', {}, '파일 (.xlsx)', file),
-    out));
-}
 
 // ---------- 헌금 항목 관리 ----------
 async function renderCategories(root) {
@@ -238,5 +168,7 @@ async function renderUsers(root) {
 
 setupReports({ h, won, sb });
 setupUpload({ h, won, sb, toast, fail, readSheetRows });
+setupLookup({ h, won, sb, fail });
+setupCount({ h, won, sb, toast, fail, can });
 sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT') show('login'); });
 boot().catch(fail);

@@ -446,6 +446,40 @@ export function parseMemberSheet(rows) {
 }
 
 // ---------------------------------------------------------------------
+// 헌금 정산 (현금 금종별 계수)
+// ---------------------------------------------------------------------
+export const DENOMINATIONS = [50000, 10000, 5000, 1000, 500, 100, 50, 10];
+
+/** 가장 최근 주일 (오늘이 주일이면 오늘) */
+export function lastSunday(d) {
+  const dow = new Date(d + 'T00:00:00Z').getUTCDay();
+  return addDays(d, -dow);
+}
+
+/**
+ * @param counts { [categoryId]: { [denomination]: 매수 } }
+ * @returns { byCat: {id: 금액}, byDenom: {denom: {qty, amount}}, totalQty, total }
+ */
+export function countTotals(counts, denoms = DENOMINATIONS) {
+  const byCat = {};
+  const byDenom = Object.fromEntries(denoms.map((d) => [d, { qty: 0, amount: 0 }]));
+  let total = 0, totalQty = 0;
+  for (const [cat, row] of Object.entries(counts)) {
+    let a = 0;
+    for (const d of denoms) {
+      const q = Math.max(0, Math.floor(Number(row?.[d]) || 0));
+      a += q * d;
+      byDenom[d].qty += q;
+      byDenom[d].amount += q * d;
+      totalQty += q;
+    }
+    byCat[cat] = a;
+    total += a;
+  }
+  return { byCat, byDenom, totalQty, total };
+}
+
+// ---------------------------------------------------------------------
 // 안내문자 (요구 12)
 // ---------------------------------------------------------------------
 

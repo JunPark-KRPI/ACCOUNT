@@ -1,10 +1,10 @@
 // 헌금 업로드 화면: 온라인 / 오프라인(현금) '일자별 개인별 헌금집계' 엑셀을 따로 올린다.
-import { parseLedgerSheet, ledgerToOfferings, ledgerSummary, settlementSunday } from './core.js';
+import { parseLedgerSheet, ledgerToOfferings, ledgerSummary, settlementSunday, parseMemberSheet } from './core.js';
 
 let h, won, sb, toast, fail, readSheetRows;
 export function setupUpload(deps) { ({ h, won, sb, toast, fail, readSheetRows } = deps); }
 
-const KIND = { online: '온라인', cash: '오프라인(현금)' };
+const KIND = { online: '온라인', cash: '오프라인(현금)', members: '헌금번호' };
 
 export async function renderUpload(root) {
   const { data: cats, error } = await sb.from('categories').select('*').order('sort_order');
@@ -17,7 +17,8 @@ export async function renderUpload(root) {
     h('div', { class: 'grid2' },
       uploadCard('online', categories, refreshHistory),
       uploadCard('cash', categories, refreshHistory)),
-    h('section', { class: 'card', style: 'margin-top:16px' },
+    memberCard(),
+    h('section', { class: 'card' },
       h('h2', {}, '최근 업로드'),
       h('p', { class: 'muted' }, '잘못 올린 파일은 "업로드 취소"로 그 파일에서 들어간 내역만 지울 수 있습니다.'),
       history));
@@ -109,7 +110,7 @@ async function saveLedger({ channel, fileName, parsed, categories, weekDate }) {
 }
 
 async function loadHistory(box) {
-  const { data, error } = await sb.from('uploads').select('*').in('kind', ['online', 'cash']).order('uploaded_at', { ascending: false }).limit(10);
+  const { data, error } = await sb.from('uploads').select('*').in('kind', ['online', 'cash', 'members']).order('uploaded_at', { ascending: false }).limit(10);
   if (error) throw error;
   if (!data.length) return box.replaceChildren(h('p', { class: 'muted' }, '아직 올린 파일이 없습니다.'));
   box.replaceChildren(h('table', {},
@@ -132,6 +133,50 @@ async function loadHistory(box) {
         h('td', {}, `${u.period_start ?? ''} ~ ${u.period_end ?? ''}`),
         h('td', { class: 'num' }, `${u.row_count ?? 0}건`),
         h('td', {}, new Date(u.uploaded_at).toLocaleString('ko-KR')),
-        h('td', {}, btn));
+        h('td', {}, u.kind === 'members' ? '' : btn));
     })));
+}
+
+// ---------- 헌금번호 기장파일 ----------
+function memberCard() {
+  const file = h('input', { type: 'file', accept: '.xlsx,.xls', id: 'up-members' });
+  const out = h('div');
+  file.addEventListener('change', () => preview().catch((e) => out.replaceChildren(h('p', { class: 'error' }, e.message))));
+  async function preview() {
+    const f = file.files[0];
+    if (!f) return out.replaceChildren();
+    out.replaceChildren(h('p', { class: 'muted' }, '파일을 읽는 중...'));
+    const p = parseMemberSheet(await readSheetRows(f));
+    const notes = [];
+    if (p.skipped.noName) notes.push(`이름이 비어 있는 번호 ${p.skipped.noName}개는 건너뜁니다.`);
+    if (p.skipped.noNumber) notes.push(`헌금번호가 없는 줄 ${p.skipped.noNumber}개는 건너뜁니다.`);
+    for (const c of p.conflicts) notes.push(`${c.no}번이 ${c.lines.join('번째, ')}번째 줄에 두 번 있습니다. 먼저 나온 줄만 저장합니다.`);
+    const save = h('button', { disabled: !p.members.length }, `저장 (${p.members.length}명)`);
+    save.addEventListener('click', async () => {
+      save.disabled = true;
+      try {
+        const now = new Date().toISOString();
+        const rows = p.members.map((m) => ({ ...m, updated_at: now }));
+        for (let i = 0; i < rows.length; i += 500) {
+          const { error } = await sb.from('members').upsert(rows.slice(i, i + 500), { onConflict: 'offering_no' });
+          if (error) throw error;
+        }
+        await sb.from('uploads').insert({ kind: 'members', file_name: f.name, row_count: rows.length });
+        out.replaceChildren(h('p', {}, `${rows.length}명을 저장했습니다. 같은 헌금번호가 이미 있으면 새 내용으로 바뀌었습니다.`));
+        file.value = '';
+        toast('헌금번호 업로드 완료');
+      } catch (e) { save.disabled = false; fail(e); }
+    });
+    const cols = { zone: '구역', affiliation: '소속', gender: '성별', phone: '전화번호' };
+    out.replaceChildren(...[
+      h('p', {}, `저장할 성도 ${p.members.length}명 · 읽은 열: 헌금번호, 이름${p.present.map((k) => ', ' + cols[k]).join('')}`),
+      notes.length ? h('ul', { class: 'muted' }, notes.map((n) => h('li', {}, n))) : null,
+      h('div', { class: 'row' }, save),
+    ].filter(Boolean));
+  }
+  return h('section', { class: 'card', style: 'margin-top:16px' },
+    h('h2', {}, '헌금번호 기장파일'),
+    h('p', { class: 'muted' }, '필수 열: 헌금번호, 이름. 있으면 함께 읽는 열: 구역, 소속, 성별, 전화번호. 같은 헌금번호가 있으면 새 내용으로 바뀝니다.'),
+    h('label', {}, '파일 (.xlsx)', file),
+    out);
 }

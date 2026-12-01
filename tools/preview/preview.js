@@ -9,7 +9,7 @@ const db = {
   ],
   categories: DEMO.categories.map((c) => ({ ...c, active: true })),
   members: [
-    { id: 1, offering_no: 123, name: '홍길동', gender: 'M', phone: '010-0000-0123', zone: '15', affiliation: '청년회' },
+    { id: 1, offering_no: 23, name: '홍길동', gender: 'M', phone: '010-0000-0123', zone: '15', affiliation: '청년회' },
     { id: 2, offering_no: 45, name: '김은혜', gender: 'F', phone: '010-0000-0045' },
     { id: 3, offering_no: 7, name: '이믿음', gender: 'F', phone: '010-0000-0007' },
     { id: 4, offering_no: null, name: '박소망', gender: 'M', phone: null },
@@ -18,13 +18,28 @@ const db = {
   offerings: [],
   yearly_totals: [],
   campaigns: DEMO.campaigns.map((c) => ({ ...c })),
+  cash_counts: [],
 };
+{
+  // 11/29 현금 금액을 금종으로 나눈 예시 계수 (큰 돈부터 채움)
+  const D = [50000, 10000, 5000, 1000, 500, 100, 50, 10];
+  const cash = new Map();
+  for (const r of DEMO.weekRows) if (r.channel === 'cash') cash.set(r.category_id, (cash.get(r.category_id) || 0) + r.amount);
+  let id = 1;
+  for (const [category_id, amt] of cash) {
+    let left = amt;
+    for (const d of D) {
+      const q = d === 50000 ? Math.floor(left / d * 0.6) : Math.floor(left / d);
+      if (q > 0) { db.cash_counts.push({ id: id++, week_date: DEMO.WEEK, category_id, denomination: d, qty: q }); left -= q * d; }
+    }
+  }
+}
 {
   // 11/29 주 + 가상의 지난주(11/22, 11/29의 약 90%) 상세 행
   const prevWeek = '2026-11-22';
   const prev = DEMO.weekRows.map((r) => ({ ...r, week_date: prevWeek, amount: Math.round((r.amount * 0.9) / 100) * 100 }));
   const all = [...prev, ...DEMO.weekRows];
-  all.forEach((r, i) => db.offerings.push({ id: i + 1, tx_date: r.week_date, ...r }));
+  all.forEach((r, i) => db.offerings.push({ id: i + 1, tx_date: r.week_date, offering_no: r.member_id, ...r }));
   // 2026 이월 합계에서 지난주 몫을 빼서 11/29 누계가 사진과 같게 유지
   const prevSum = (catId, ch) => prev.filter((r) => (catId == null || r.category_id === catId) && r.channel === ch).reduce((a, r) => a + r.amount, 0);
   for (const y of DEMO.yearlyTotals) {

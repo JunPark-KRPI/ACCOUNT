@@ -206,6 +206,20 @@ create table if not exists public.expenses (
 );
 
 -- ---------------------------------------------------------------------
+-- 8-1. 헌금 정산: 현금 금종별 매수 (주일 × 항목 × 금종)
+-- ---------------------------------------------------------------------
+create table if not exists public.cash_counts (
+  id            bigserial primary key,
+  week_date     date not null,
+  category_id   int  not null references public.categories(id),
+  denomination  int  not null check (denomination in (50000,10000,5000,1000,500,100,50,10)),
+  qty           int  not null check (qty >= 0),
+  updated_by    uuid references auth.users(id) default auth.uid(),
+  updated_at    timestamptz not null default now(),
+  unique (week_date, category_id, denomination)
+);
+
+-- ---------------------------------------------------------------------
 -- 9. 수정 이력 (누가, 언제, 무엇을 바꿨는지)
 -- ---------------------------------------------------------------------
 create table if not exists public.audit_log (
@@ -257,6 +271,7 @@ alter table public.pledges       enable row level security;
 alter table public.yearly_totals enable row level security;
 alter table public.expenses      enable row level security;
 alter table public.audit_log     enable row level security;
+alter table public.cash_counts   enable row level security;
 
 -- 기존 정책 제거 후 재생성 (재실행 대비)
 do $$
@@ -279,7 +294,7 @@ create policy categories_write on public.categories for all    using (public.has
 do $$
 declare t text;
 begin
-  foreach t in array array['members','offerings','campaigns','pledges','yearly_totals'] loop
+  foreach t in array array['members','offerings','campaigns','pledges','yearly_totals','cash_counts'] loop
     execute format('create policy %1$s_read  on public.%1$s for select using (public.has_role(''admin'',''clerk'',''viewer''))', t);
     execute format('create policy %1$s_write on public.%1$s for all using (public.has_role(''admin'',''clerk'')) with check (public.has_role(''admin'',''clerk''))', t);
   end loop;

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {
   weeklyReport, buildingReport, prepareOfferingRows, smsText, smsBatchText,
   missingNumberDonors, matchCategory, parseAmount, parseDate,
-  parseLedgerSheet, ledgerToOfferings, ledgerSummary, settlementSunday, parseMemberSheet,
+  parseLedgerSheet, ledgerToOfferings, ledgerSummary, settlementSunday, parseMemberSheet, countTotals, lastSunday,
 } from '../web/js/core.js';
 
 import { WEEK, categories, cid, weekRows, yearlyTotals, campaigns } from './fixture-1129.mjs';
@@ -233,6 +233,18 @@ test('헌금번호 기장파일: 필수값(번호·이름), 빈 번호·중복 �
   assert.deepEqual(p.present, ['zone', 'affiliation']); // 성별·전화 열이 없으면 기존 값을 덮지 않음
   assert.deepEqual(p.skipped, { noNumber: 1, noName: 1 });
   assert.deepEqual(p.conflicts, [{ no: 4, lines: [6, 7] }]);
+});
+
+test('헌금 정산: 금종별 매수 → 항목·금종 합계', () => {
+  const t = countTotals({ 1: { 50000: 2, 10000: 3, 100: 7 }, 2: { 1000: 5, 10: '4', 500: -1 } });
+  assert.equal(t.byCat[1], 130_700);
+  assert.equal(t.byCat[2], 5_040); // 음수·글자는 0/숫자로 정리
+  assert.deepEqual(t.byDenom[50000], { qty: 2, amount: 100_000 });
+  assert.deepEqual(t.byDenom[10], { qty: 4, amount: 40 });
+  assert.equal(t.total, 135_740);
+  assert.equal(t.totalQty, 21);
+  assert.equal(lastSunday('2026-12-01'), '2026-11-29');
+  assert.equal(lastSunday('2026-11-29'), '2026-11-29');
 });
 
 test('보조 함수', () => {
