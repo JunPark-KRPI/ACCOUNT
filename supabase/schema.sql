@@ -8,8 +8,7 @@
 -- 1. 사용자 역할
 --   admin   : 사용자·권한 관리, 모든 기능
 --   clerk   : 헌금 업로드·수정 (집계부)
---   viewer  : 헌금내역 조회만
---   finance : 지출내역 입력·조회
+--   viewer  : 임원 (대시보드·보고서·헌금번호 조회)
 --   pending : 가입 직후 기본값. 관리자가 역할을 줄 때까지 아무것도 못 봄
 -- ---------------------------------------------------------------------
 create table if not exists public.profiles (
@@ -17,9 +16,14 @@ create table if not exists public.profiles (
   email       text not null,
   display_name text,
   role        text not null default 'pending'
-              check (role in ('admin','clerk','viewer','finance','pending')),
+              check (role in ('admin','clerk','viewer','pending')),
   created_at  timestamptz not null default now()
 );
+
+-- 이전 버전의 '재정(finance)' 역할 정리: 승인 대기로 돌리고 허용 역할을 다시 정의
+update public.profiles set role = 'pending' where role not in ('admin','clerk','viewer','pending');
+alter table public.profiles drop constraint if exists profiles_role_check;
+alter table public.profiles add constraint profiles_role_check check (role in ('admin','clerk','viewer','pending'));
 
 -- 새 계정이 생기면 자동으로 profiles 행을 만든다 (역할은 pending)
 create or replace function public.handle_new_user()
@@ -220,6 +224,16 @@ create table if not exists public.cash_counts (
 );
 
 -- ---------------------------------------------------------------------
+-- 8-2. 설정 (안내문자 문구 등, 모든 사용자가 같은 값을 씀)
+-- ---------------------------------------------------------------------
+create table if not exists public.app_settings (
+  key         text primary key,
+  value       text,
+  updated_by  uuid references auth.users(id) default auth.uid(),
+  updated_at  timestamptz not null default now()
+);
+
+-- ---------------------------------------------------------------------
 -- 9. 수정 이력 (누가, 언제, 무엇을 바꿨는지)
 -- ---------------------------------------------------------------------
 create table if not exists public.audit_log (
@@ -272,6 +286,7 @@ alter table public.yearly_totals enable row level security;
 alter table public.expenses      enable row level security;
 alter table public.audit_log     enable row level security;
 alter table public.cash_counts   enable row level security;
+alter table public.app_settings  enable row level security;
 
 -- 기존 정책 제거 후 재생성 (재실행 대비)
 do $$
@@ -287,7 +302,7 @@ create policy profiles_self_read  on public.profiles for select using (id = auth
 create policy profiles_admin_upd  on public.profiles for update using (public.has_role('admin')) with check (public.has_role('admin'));
 
 -- 항목: 승인된 사용자 모두 읽기, 관리자/집계부만 수정
-create policy categories_read  on public.categories for select using (public.has_role('admin','clerk','viewer','finance'));
+create policy categories_read  on public.categories for select using (public.has_role('admin','clerk','viewer'));
 create policy categories_write on public.categories for all    using (public.has_role('admin','clerk')) with check (public.has_role('admin','clerk'));
 
 -- 헌금 관련 (성도·헌금·업로드·목표·작정·이월): 조회는 admin/clerk/viewer, 수정은 admin/clerk
@@ -300,17 +315,20 @@ begin
   end loop;
 end $$;
 
-create policy uploads_read  on public.uploads for select using (public.has_role('admin','clerk','viewer','finance'));
+create policy uploads_read  on public.uploads for select using (public.has_role('admin','clerk','viewer'));
 create policy uploads_write on public.uploads for all
   using (
     (kind in ('online','cash','members') and public.has_role('admin','clerk'))
-    or (kind = 'expense' and public.has_role('admin','finance')))
+    or (kind = 'expense' and public.has_role('admin','clerk')))
   with check (
     (kind in ('online','cash','members') and public.has_role('admin','clerk'))
-    or (kind = 'expense' and public.has_role('admin','finance')));
+    or (kind = 'expense' and public.has_role('admin','clerk')));
 
--- 지출: admin/finance
-create policy expenses_all on public.expenses for all using (public.has_role('admin','finance')) with check (public.has_role('admin','finance'));
+-- 지출: admin/clerk
+create policy expenses_all on public.expenses for all using (public.has_role('admin','clerk')) with check (public.has_role('admin','clerk'));
+
+create policy settings_read  on public.app_settings for select using (public.has_role('admin','clerk','viewer'));
+create policy settings_write on public.app_settings for all using (public.has_role('admin','clerk')) with check (public.has_role('admin','clerk'));
 
 -- 이력: 관리자만 조회 (쓰기는 트리거만)
 create policy audit_read on public.audit_log for select using (public.has_role('admin'));
@@ -324,8 +342,8 @@ on conflict (id) do nothing;
 
 drop policy if exists receipts_rw on storage.objects;
 create policy receipts_rw on storage.objects for all
-  using (bucket_id = 'receipts' and public.has_role('admin','finance'))
-  with check (bucket_id = 'receipts' and public.has_role('admin','finance'));
+  using (bucket_id = 'receipts' and public.has_role('admin','clerk'))
+  with check (bucket_id = 'receipts' and public.has_role('admin','clerk'));
 
 -- ---------------------------------------------------------------------
 -- 12. 첫 관리자 지정

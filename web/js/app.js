@@ -4,6 +4,7 @@ import { setupReports, renderDashboard, renderSettlement } from './reports.js';
 import { setupUpload, renderUpload } from './upload.js';
 import { setupLookup, renderLookup } from './lookup.js';
 import { setupCount, renderCount } from './count.js';
+import { setupSms, renderSms } from './sms.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const $ = (s) => document.querySelector(s);
@@ -93,6 +94,7 @@ const TABS = [
   { key: 'settle', label: '정산', roles: ['admin', 'clerk', 'viewer'], render: renderSettlement },
   { key: 'upload', label: '파일 업로드', roles: ['admin', 'clerk'], render: renderUpload },
   { key: 'lookup', label: '헌금번호 조회', roles: ['admin', 'clerk', 'viewer'], render: renderLookup },
+  { key: 'sms', label: '안내문자', roles: ['admin', 'clerk'], render: renderSms },
   { key: 'categories', label: '헌금 항목', roles: ['admin', 'clerk'], render: renderCategories },
   { key: 'users', label: '사용자 권한', roles: ['admin'], render: renderUsers },
 ];
@@ -145,7 +147,7 @@ async function renderCategories(root) {
 }
 
 // ---------- 사용자 권한 (요구 2, 9) ----------
-const ROLE_LABEL = { admin: '관리자', clerk: '집계부(입력·수정)', viewer: '조회', finance: '재정(지출)', pending: '승인 대기' };
+const ROLE_LABEL = { admin: '관리자', clerk: '집계부(입력·수정)', viewer: '임원', pending: '승인 대기' };
 
 async function renderUsers(root) {
   const { data, error } = await sb.from('profiles').select('*').order('created_at');
@@ -170,5 +172,6 @@ setupReports({ h, won, sb });
 setupUpload({ h, won, sb, toast, fail, readSheetRows });
 setupLookup({ h, won, sb, fail });
 setupCount({ h, won, sb, toast, fail, can });
+setupSms({ h, sb, toast, fail });
 sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT') show('login'); });
 boot().catch(fail);

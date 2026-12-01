@@ -19,6 +19,7 @@ const db = {
   yearly_totals: [],
   campaigns: DEMO.campaigns.map((c) => ({ ...c })),
   cash_counts: [],
+  app_settings: [],
 };
 {
   // 11/29 현금 금액을 금종으로 나눈 예시 계수 (큰 돈부터 채움)
@@ -135,23 +136,8 @@ function loadXLSX() {
   });
 }
 
-// ---------- 안내문자 미리보기 ----------
-async function renderSms(root) {
-  const sel = h('select', {}, db.members.filter((m) => m.offering_no != null).map((m) => h('option', { value: String(m.id) }, `${m.name} (${m.offering_no}번)`)));
-  const out = h('pre', { class: 'sms' });
-  const draw = () => { const m = db.members.find((x) => String(x.id) === sel.value); out.textContent = smsBatchText([m]); };
-  sel.addEventListener('change', draw);
-  root.append(h('section', { class: 'card' },
-    h('h2', {}, '안내문자'),
-    h('p', { class: 'muted' }, '실제 화면에서는 그 주에 헌금번호 없이 온라인 입금한 분들을 자동으로 골라 메모장(.txt) 파일로 내려받습니다.'),
-    h('label', {}, '성도', sel), out));
-  draw();
-}
-
 const PREVIEW_TABS_FIRST = [];
-const PREVIEW_TABS = [
-  { key: 'sms', label: '안내문자 (미리보기)', roles: ['admin', 'clerk'], render: renderSms },
-];
+const PREVIEW_TABS = [];
 
 // 역할 바꿔 보기
 const roleSel = document.getElementById('preview-role');

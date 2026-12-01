@@ -62,7 +62,7 @@ ${css}</style>
   <label style="margin:0">역할 바꿔 보기
     <select id="preview-role">
       <option value="admin">관리자</option><option value="clerk">집계부</option>
-      <option value="viewer">조회</option><option value="finance">재정</option><option value="pending">승인 대기</option>
+      <option value="viewer">임원</option><option value="pending">승인 대기</option>
     </select>
   </label>
 </div>
@@ -76,13 +76,15 @@ const { setupReports, renderDashboard, renderSettlement } = ${reports};
 const { setupUpload, renderUpload } = ${upload};
 const { setupLookup, renderLookup } = ${iife('web/js/lookup.js', 'setupLookup, renderLookup')};
 const { setupCount, renderCount } = ${iife('web/js/count.js', 'setupCount, renderCount')};
+const { setupSms, renderSms } = ${iife('web/js/sms.js', 'setupSms, renderSms')};
 ${preview}
 ${app}
 }
 </script>
 `;
 mkdirSync(new URL('../preview/', import.meta.url), { recursive: true });
-const final = out.replaceAll('onclick: () => window.print()',
+const final = out.replace('document.body.append(a); a.click(); a.remove();',
+  "toast('미리보기 창에서는 파일 저장이 막혀 있습니다. 실제 프로그램에서는 메모장 파일로 저장됩니다.'); return;").replaceAll('onclick: () => window.print()',
   "onclick: () => toast('미리보기 창에서는 인쇄가 막혀 있습니다. PC의 실제 프로그램(localhost:8000)에서 눌러 주세요.')");
 writeFileSync(new URL('../preview/preview.html', import.meta.url), final);
 console.log('preview/preview.html', out.length, 'bytes');

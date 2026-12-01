@@ -489,20 +489,32 @@ export function honorific(gender) {
   return '성도님';
 }
 
-export function smsText(member) {
-  const no = member.offering_no;
-  return [
-    '안녕하세요?',
-    '헌금집계부에서 안내해 드립니다.',
-    '',
-    '온라인 헌금 시, "반드시(!)" 본인의 헌금번호를 함께 기재해서 입금을 부탁드립니다. 헌금번호를 기입하지 않으면 담당자가 데이터를 일일히 다 찾아야하는 번거로움이 있기 때문에 어려움이 많이 있습니다.',
-    '안내를 드렸어도 잘 지켜지지 않는 부분이 있어서 양해를 부탁드립니다.',
-    '',
-    `예시) ${no}번_${member.name}`,
-    '',
-    `${honorific(member.gender)}의 헌금번호는 ${no}번 입니다.`,
-    '익월부터는 해당 헌금번호를 꼭 이름과 함께 기재해 주시길 부탁드립니다.',
-  ].join('\n');
+/** 기본 안내문자. {이름} {헌금번호} {호칭} 자리에 성도 정보가 들어간다. 화면에서 고쳐 저장할 수 있다. */
+export const DEFAULT_SMS_TEMPLATE = [
+  '안녕하세요?',
+  '헌금집계부에서 안내해 드립니다.',
+  '',
+  '온라인 헌금 시, "반드시(!)" 본인의 헌금번호를 함께 기재해서 입금을 부탁드립니다. 헌금번호를 기입하지 않으면 담당자가 데이터를 일일히 다 찾아야하는 번거로움이 있기 때문에 어려움이 많이 있습니다.',
+  '안내를 드렸어도 잘 지켜지지 않는 부분이 있어서 양해를 부탁드립니다.',
+  '',
+  '예시) {헌금번호}번_{이름}',
+  '',
+  '{호칭}의 헌금번호는 {헌금번호}번 입니다.',
+  '익월부터는 해당 헌금번호를 꼭 이름과 함께 기재해 주시길 부탁드립니다.',
+].join('\n');
+
+export const SMS_FIELDS = ['이름', '헌금번호', '호칭', '전화번호', '구역', '소속'];
+
+export function smsText(member, template = DEFAULT_SMS_TEMPLATE) {
+  const v = {
+    이름: member.name ?? '',
+    헌금번호: member.offering_no ?? '',
+    호칭: honorific(member.gender),
+    전화번호: member.phone ?? '',
+    구역: member.zone ?? '',
+    소속: member.affiliation ?? '',
+  };
+  return template.replace(/\{(이름|헌금번호|호칭|전화번호|구역|소속)\}/g, (_, k) => String(v[k]));
 }
 
 /** 해당 주에 헌금번호 없이 온라인 입금한 성도 (헌금번호가 등록된 사람만) */
@@ -516,9 +528,9 @@ export function missingNumberDonors(offerings, members, weekDate) {
 }
 
 /** 메모장(.txt)용 묶음 출력 */
-export function smsBatchText(members) {
+export function smsBatchText(members, template = DEFAULT_SMS_TEMPLATE) {
   const sep = '-'.repeat(40);
   return members
-    .map((m) => [`[받는 사람] ${m.name} / ${m.phone || '전화번호 없음'} / ${m.offering_no}번`, sep, smsText(m), sep].join('\n'))
+    .map((m) => [`[받는 사람] ${m.name} / ${m.phone || '전화번호 없음'} / ${m.offering_no}번`, sep, smsText(m, template), sep].join('\n'))
     .join('\n\n');
 }

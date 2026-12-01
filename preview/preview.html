@@ -15,6 +15,7 @@ body { margin: 0; background: var(--bg); color: var(--text);
 h1 { font-size: 22px; margin: 0 0 16px; }
 h2 { font-size: 18px; margin: 0 0 12px; }
 label { display: block; margin-bottom: 12px; font-size: 14px; color: var(--muted); }
+textarea { width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 6px; font: 14px/1.6 inherit; font-family: inherit; color: var(--text); background: var(--card); resize: vertical; }
 input, select { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; color: var(--text); background: #fff; }
 table input, table select { padding: 4px 6px; }
 button { padding: 8px 14px; border: 0; border-radius: 6px; background: var(--accent); color: #fff; font: inherit; cursor: pointer; }
@@ -108,7 +109,7 @@ pre.sms { white-space: pre-wrap; background: var(--head); padding: 12px; border-
   <label style="margin:0">역할 바꿔 보기
     <select id="preview-role">
       <option value="admin">관리자</option><option value="clerk">집계부</option>
-      <option value="viewer">조회</option><option value="finance">재정</option><option value="pending">승인 대기</option>
+      <option value="viewer">임원</option><option value="pending">승인 대기</option>
     </select>
   </label>
 </div>
@@ -641,20 +642,32 @@ function honorific(gender) {
   return '성도님';
 }
 
-function smsText(member) {
-  const no = member.offering_no;
-  return [
-    '안녕하세요?',
-    '헌금집계부에서 안내해 드립니다.',
-    '',
-    '온라인 헌금 시, "반드시(!)" 본인의 헌금번호를 함께 기재해서 입금을 부탁드립니다. 헌금번호를 기입하지 않으면 담당자가 데이터를 일일히 다 찾아야하는 번거로움이 있기 때문에 어려움이 많이 있습니다.',
-    '안내를 드렸어도 잘 지켜지지 않는 부분이 있어서 양해를 부탁드립니다.',
-    '',
-    `예시) ${no}번_${member.name}`,
-    '',
-    `${honorific(member.gender)}의 헌금번호는 ${no}번 입니다.`,
-    '익월부터는 해당 헌금번호를 꼭 이름과 함께 기재해 주시길 부탁드립니다.',
-  ].join('\n');
+/** 기본 안내문자. {이름} {헌금번호} {호칭} 자리에 성도 정보가 들어간다. 화면에서 고쳐 저장할 수 있다. */
+const DEFAULT_SMS_TEMPLATE = [
+  '안녕하세요?',
+  '헌금집계부에서 안내해 드립니다.',
+  '',
+  '온라인 헌금 시, "반드시(!)" 본인의 헌금번호를 함께 기재해서 입금을 부탁드립니다. 헌금번호를 기입하지 않으면 담당자가 데이터를 일일히 다 찾아야하는 번거로움이 있기 때문에 어려움이 많이 있습니다.',
+  '안내를 드렸어도 잘 지켜지지 않는 부분이 있어서 양해를 부탁드립니다.',
+  '',
+  '예시) {헌금번호}번_{이름}',
+  '',
+  '{호칭}의 헌금번호는 {헌금번호}번 입니다.',
+  '익월부터는 해당 헌금번호를 꼭 이름과 함께 기재해 주시길 부탁드립니다.',
+].join('\n');
+
+const SMS_FIELDS = ['이름', '헌금번호', '호칭', '전화번호', '구역', '소속'];
+
+function smsText(member, template = DEFAULT_SMS_TEMPLATE) {
+  const v = {
+    이름: member.name ?? '',
+    헌금번호: member.offering_no ?? '',
+    호칭: honorific(member.gender),
+    전화번호: member.phone ?? '',
+    구역: member.zone ?? '',
+    소속: member.affiliation ?? '',
+  };
+  return template.replace(/\{(이름|헌금번호|호칭|전화번호|구역|소속)\}/g, (_, k) => String(v[k]));
 }
 
 /** 해당 주에 헌금번호 없이 온라인 입금한 성도 (헌금번호가 등록된 사람만) */
@@ -668,10 +681,10 @@ function missingNumberDonors(offerings, members, weekDate) {
 }
 
 /** 메모장(.txt)용 묶음 출력 */
-function smsBatchText(members) {
+function smsBatchText(members, template = DEFAULT_SMS_TEMPLATE) {
   const sep = '-'.repeat(40);
   return members
-    .map((m) => [`[받는 사람] ${m.name} / ${m.phone || '전화번호 없음'} / ${m.offering_no}번`, sep, smsText(m), sep].join('\n'))
+    .map((m) => [`[받는 사람] ${m.name} / ${m.phone || '전화번호 없음'} / ${m.offering_no}번`, sep, smsText(m, template), sep].join('\n'))
     .join('\n\n');
 }
 
@@ -1279,6 +1292,137 @@ async function renderCount(root) {
 
 return { setupCount, renderCount };
 })();
+const { setupSms, renderSms } = (() => {
+// 안내문자: 문구는 기본값을 주되 자유롭게 고쳐 저장할 수 있고, 성도를 골라 메모장(.txt)으로 내려받는다. (요구 12)
+
+
+let h, sb, toast, fail;
+function setupSms(deps) { ({ h, sb, toast, fail } = deps); }
+
+const KEY = 'sms_template';
+const today = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+
+async function renderSms(root) {
+  const { data: saved, error } = await sb.from('app_settings').select('value').eq('key', KEY).single();
+  if (error && error.code !== 'PGRST116') throw error; // PGRST116 = 아직 저장된 값 없음
+  let template = saved?.value || DEFAULT_SMS_TEMPLATE;
+
+  const targets = new Map(); // offering_no -> member
+
+  // ---------- 문구 ----------
+  const ta = h('textarea', { id: 'sms-template', rows: '14', spellcheck: 'false' });
+  ta.value = template;
+  const tStatus = h('span', { class: 'muted' }, saved?.value ? '저장된 문구를 쓰고 있습니다.' : '기본 문구입니다.');
+  ta.addEventListener('input', () => { template = ta.value; tStatus.textContent = '저장하지 않은 변경이 있습니다.'; draw(); });
+  const insert = (f) => {
+    const s = ta.selectionStart, e = ta.selectionEnd;
+    ta.setRangeText(`{${f}}`, s, e, 'end');
+    ta.focus();
+    ta.dispatchEvent(new Event('input'));
+  };
+  const saveT = h('button', {}, '문구 저장');
+  saveT.addEventListener('click', async () => {
+    const { error: e } = await sb.from('app_settings').upsert({ key: KEY, value: ta.value, updated_at: new Date().toISOString() }, { onConflict: 'key' });
+    if (e) return fail(e);
+    tStatus.textContent = '저장했습니다. 다른 사용자도 이 문구를 씁니다.';
+    toast('문구를 저장했습니다');
+  });
+  const resetT = h('button', { class: 'secondary' }, '기본 문구로 되돌리기');
+  resetT.addEventListener('click', () => { ta.value = DEFAULT_SMS_TEMPLATE; ta.dispatchEvent(new Event('input')); tStatus.textContent = '기본 문구로 바꿨습니다. 저장해야 유지됩니다.'; });
+
+  // ---------- 대상 ----------
+  const q = h('input', { type: 'search', id: 'sms-q', placeholder: '이름 일부 또는 헌금번호' });
+  const found = h('div', { class: 'table-wrap compact' });
+  const search = async () => {
+    const term = q.value.trim();
+    if (!term) return found.replaceChildren();
+    let query = sb.from('members').select('*');
+    query = /^\d+$/.test(term) ? query.eq('offering_no', Number(term)) : query.ilike('name', `%${term}%`);
+    const { data, error: e } = await query.order('offering_no').limit(50);
+    if (e) return fail(e);
+    found.replaceChildren(data.length ? h('table', {},
+      h('tr', {}, ['헌금번호', '이름', '전화번호', ''].map((t) => h('th', {}, t))),
+      data.map((m) => h('tr', {},
+        h('td', { class: 'num' }, m.offering_no ?? '-'), h('td', {}, m.name), h('td', {}, m.phone || '-'),
+        h('td', {}, h('button', { class: 'small', disabled: m.offering_no == null, onclick: () => add([m]) }, '추가')))))
+      : h('p', { class: 'muted' }, '검색 결과가 없습니다.'));
+  };
+  q.addEventListener('keydown', (e) => e.key === 'Enter' && search());
+
+  const week = h('input', { type: 'date', value: lastSunday(today()) });
+  const loadMissing = async () => {
+    const { data: rows, error: e } = await sb.from('offerings').select('offering_no')
+      .eq('week_date', week.value).eq('channel', 'online').eq('number_written', false);
+    if (e) return fail(e);
+    const nos = [...new Set(rows.map((r) => r.offering_no).filter((n) => n != null))];
+    if (!nos.length) return toast('이 주일에 헌금번호 없이 입금한 내역이 없습니다.');
+    const { data: ms, error: e2 } = await sb.from('members').select('*').in('offering_no', nos);
+    if (e2) return fail(e2);
+    add(ms);
+  };
+
+  const list = h('div', { class: 'table-wrap compact' });
+  function add(ms) {
+    let n = 0;
+    for (const m of ms) if (m.offering_no != null && !targets.has(m.offering_no)) { targets.set(m.offering_no, m); n++; }
+    toast(n ? `${n}명을 추가했습니다` : '이미 목록에 있습니다');
+    draw();
+  }
+
+  // ---------- 결과 ----------
+  const out = h('textarea', { id: 'sms-out', rows: '16', readonly: true });
+  const dl = h('button', {}, '메모장(.txt)으로 저장');
+  dl.addEventListener('click', () => {
+    if (!targets.size) return toast('대상자를 먼저 추가하세요.');
+    const blob = new Blob(['﻿' + out.value.replace(/\n/g, '\r\n')], { type: 'text/plain;charset=utf-8' });
+    const a = h('a', { href: URL.createObjectURL(blob), download: `안내문자_${today()}.txt` });
+    toast('미리보기 창에서는 파일 저장이 막혀 있습니다. 실제 프로그램에서는 메모장 파일로 저장됩니다.'); return;
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  const copy = h('button', { class: 'secondary' }, '전체 복사');
+  copy.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(out.value); toast('복사했습니다'); }
+    catch { out.select(); toast('복사가 막혀 있어 전체 선택했습니다. Ctrl+C 를 누르세요.'); }
+  });
+
+  function draw() {
+    const ms = [...targets.values()];
+    list.replaceChildren(ms.length ? h('table', {},
+      h('tr', {}, ['헌금번호', '이름', '전화번호', ''].map((t) => h('th', {}, t))),
+      ms.map((m) => h('tr', {},
+        h('td', { class: 'num' }, m.offering_no), h('td', {}, m.name), h('td', {}, m.phone || '전화번호 없음'),
+        h('td', {}, h('button', { class: 'small secondary', onclick: () => { targets.delete(m.offering_no); draw(); } }, '빼기')))))
+      : h('p', { class: 'muted' }, '아직 대상자가 없습니다. 위에서 검색해 추가하세요.'));
+    out.value = ms.length ? smsBatchText(ms, template)
+      : smsText({ name: '홍길동', offering_no: 123, gender: 'M' }, template) + '\n\n(예시: 대상자를 추가하면 실제 내용으로 바뀝니다)';
+  }
+
+  root.append(
+    h('section', { class: 'card' },
+      h('h2', {}, '안내문자 문구'),
+      h('p', { class: 'muted' }, '자유롭게 고칠 수 있습니다. 아래 단추를 누르면 그 자리에 성도 정보가 들어갈 칸이 넣어집니다. 호칭은 성별이 있으면 형제님/자매님, 없으면 성도님입니다.'),
+      h('div', { class: 'row', style: 'margin-bottom:8px' }, SMS_FIELDS.map((f) => h('button', { class: 'small secondary', onclick: () => insert(f) }, `{${f}}`))),
+      ta,
+      h('div', { class: 'row', style: 'margin-top:8px' }, saveT, resetT, tStatus)),
+    h('div', { class: 'grid2', style: 'margin-top:16px' },
+      h('section', { class: 'card' },
+        h('h2', {}, '대상자 추가'),
+        h('div', { class: 'row' }, h('label', {}, '이름 또는 헌금번호', q), h('button', { onclick: () => search().catch(fail) }, '검색')),
+        found,
+        h('div', { class: 'row', style: 'margin-top:12px' },
+          h('label', {}, '집계 주일', week),
+          h('button', { class: 'secondary', onclick: () => loadMissing().catch(fail) }, '헌금번호 미기재 입금자 불러오기')),
+        h('p', { class: 'muted' }, '업로드한 온라인 파일에서 헌금번호 칸이 비어 있던 입금자를 불러옵니다.')),
+      h('section', { class: 'card' }, h('h2', {}, '보낼 대상'), list)),
+    h('section', { class: 'card', style: 'margin-top:16px' },
+      h('h2', {}, '문자 내용'),
+      out,
+      h('div', { class: 'row', style: 'margin-top:8px' }, dl, copy)));
+  draw();
+}
+
+return { setupSms, renderSms };
+})();
 // ===== 미리보기 전용: Supabase 대신 브라우저 메모리의 가짜 데이터로 동작 =====
 // 새로고침하면 초기화된다. 실제 성도 정보·Supabase 키는 들어 있지 않다.
 const DEMO = window.__DEMO__;
@@ -1300,6 +1444,7 @@ const db = {
   yearly_totals: [],
   campaigns: DEMO.campaigns.map((c) => ({ ...c })),
   cash_counts: [],
+  app_settings: [],
 };
 {
   // 11/29 현금 금액을 금종으로 나눈 예시 계수 (큰 돈부터 채움)
@@ -1416,23 +1561,8 @@ function loadXLSX() {
   });
 }
 
-// ---------- 안내문자 미리보기 ----------
-async function renderSms(root) {
-  const sel = h('select', {}, db.members.filter((m) => m.offering_no != null).map((m) => h('option', { value: String(m.id) }, `${m.name} (${m.offering_no}번)`)));
-  const out = h('pre', { class: 'sms' });
-  const draw = () => { const m = db.members.find((x) => String(x.id) === sel.value); out.textContent = smsBatchText([m]); };
-  sel.addEventListener('change', draw);
-  root.append(h('section', { class: 'card' },
-    h('h2', {}, '안내문자'),
-    h('p', { class: 'muted' }, '실제 화면에서는 그 주에 헌금번호 없이 온라인 입금한 분들을 자동으로 골라 메모장(.txt) 파일로 내려받습니다.'),
-    h('label', {}, '성도', sel), out));
-  draw();
-}
-
 const PREVIEW_TABS_FIRST = [];
-const PREVIEW_TABS = [
-  { key: 'sms', label: '안내문자 (미리보기)', roles: ['admin', 'clerk'], render: renderSms },
-];
+const PREVIEW_TABS = [];
 
 // 역할 바꿔 보기
 const roleSel = document.getElementById('preview-role');
@@ -1440,6 +1570,7 @@ roleSel.addEventListener('change', () => {
   db.profiles.find((p) => p.id === 'u1').role = roleSel.value;
   boot().catch(fail);
 });
+
 
 
 
@@ -1537,6 +1668,7 @@ const TABS = [
   { key: 'settle', label: '정산', roles: ['admin', 'clerk', 'viewer'], render: renderSettlement },
   { key: 'upload', label: '파일 업로드', roles: ['admin', 'clerk'], render: renderUpload },
   { key: 'lookup', label: '헌금번호 조회', roles: ['admin', 'clerk', 'viewer'], render: renderLookup },
+  { key: 'sms', label: '안내문자', roles: ['admin', 'clerk'], render: renderSms },
   { key: 'categories', label: '헌금 항목', roles: ['admin', 'clerk'], render: renderCategories },
   { key: 'users', label: '사용자 권한', roles: ['admin'], render: renderUsers },
   ...PREVIEW_TABS,
@@ -1590,7 +1722,7 @@ async function renderCategories(root) {
 }
 
 // ---------- 사용자 권한 (요구 2, 9) ----------
-const ROLE_LABEL = { admin: '관리자', clerk: '집계부(입력·수정)', viewer: '조회', finance: '재정(지출)', pending: '승인 대기' };
+const ROLE_LABEL = { admin: '관리자', clerk: '집계부(입력·수정)', viewer: '임원', pending: '승인 대기' };
 
 async function renderUsers(root) {
   const { data, error } = await sb.from('profiles').select('*').order('created_at');
@@ -1615,6 +1747,7 @@ setupReports({ h, won, sb });
 setupUpload({ h, won, sb, toast, fail, readSheetRows });
 setupLookup({ h, won, sb, fail });
 setupCount({ h, won, sb, toast, fail, can });
+setupSms({ h, sb, toast, fail });
 sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT') show('login'); });
 boot().catch(fail);
 
