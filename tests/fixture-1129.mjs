@@ -8,11 +8,11 @@ export const categories = [
   ['revival', '집회헌금', 'general', 30, ['전도집회헌금']],
   ['etc', '기타헌금', 'general', 40, ['기타헌금(서적부)']],
   ['mission', '선교헌금(총회)', 'other', 50, ['선교회비(총회)']],
-  ['partner', '해외선교헌금(후원교회)', 'other', 60, ['후원교회(광주수완)']],
-  ['school', '교회학교후원', 'other', 70, ['교회학교 후원회비']],
+  ['partner', '해외선교헌금(후원교회)', 'other', 60, ['후원교회(광주수완)', '후원교회헌금']],
+  ['school', '교회학교후원', 'other', 70, ['교회학교 후원회비', '후원회비']],
   ['sunday', '주일헌금', 'other', 80, []],
   ['building', '건축헌금', 'other', 90, []],
-  ['retreat', '수양관건축헌금', 'other', 100, []],
+  ['retreat', '수양관건축헌금', 'other', 100, ['기타']],
 ].map(([code, name, grp, sort_order, aliases], i) => ({ id: i + 1, code, name, grp, sort_order, aliases }));
 export const cid = (code) => categories.find((c) => c.code === code).id;
 

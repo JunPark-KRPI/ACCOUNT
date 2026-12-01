@@ -35,53 +35,67 @@ const db = {
     }
     db.yearly_totals.push(t);
   }
+}
+let seq = 1000;
+
+function weekSums() {
   const agg = new Map();
   for (const o of db.offerings) {
     const k = [o.week_date, o.category_id, o.channel].join('|');
     agg.set(k, (agg.get(k) || 0) + o.amount);
   }
-  db.offering_week_sums = [...agg].map(([k, amount]) => {
+  return [...agg].map(([k, amount]) => {
     const [week_date, c, channel] = k.split('|');
     return { week_date, category_id: Number(c), channel, amount };
   });
 }
-let seq = 1000;
 
 function mockClient() {
   let session = { user: { id: 'u1', email: 'demo@church.kr' } };
   const listeners = [];
   class Q {
     constructor(t) { this.t = t; this.f = []; this.op = 'select'; }
-    select() { return this; }
+    select() { this.ret = true; return this; }
     eq(c, v) { this.f.push((r) => r[c] === v); return this; }
+    in(c, vs) { this.f.push((r) => vs.includes(r[c])); return this; }
     is(c, v) { this.f.push((r) => (r[c] ?? null) === v); return this; }
     ilike(c, p) { const s = p.replace(/%/g, ''); this.f.push((r) => String(r[c] ?? '').includes(s)); return this; }
-    order(c) { this.ord = c; return this; }
+    order(c, o) { this.ord = c; this.desc = o && o.ascending === false; return this; }
     limit(n) { this.lim = n; return this; }
     range(a, b) { this.rg = [a, b]; return this; }
     single() { this.one = true; return this; }
     update(p) { this.op = 'update'; this.p = p; return this; }
-    insert(p) { this.op = 'insert'; this.p = p; return this; }
-    upsert(p, o) { this.op = 'upsert'; this.p = p; this.key = o?.onConflict; return this; }
+    delete() { this.op = 'delete'; return this; }
+    insert(p) { this.op = 'insert'; this.p = p; this.ret = false; return this; }
+    upsert(p, o) { this.op = 'upsert'; this.p = p; this.key = o?.onConflict; this.skip = o?.ignoreDuplicates; this.ret = false; return this; }
     then(ok) { try { ok(this.run()); } catch (e) { ok({ data: null, error: e }); } }
+    out(rows) { rows = rows.map((r) => ({ ...r })); return { data: this.one ? rows[0] ?? null : rows, error: null }; }
     run() {
+      if (this.t === 'offering_week_sums') db.offering_week_sums = weekSums();
       const T = (db[this.t] ||= []);
       const match = (r) => this.f.every((f) => f(r));
       if (this.op === 'update') { T.filter(match).forEach((r) => Object.assign(r, this.p)); return { data: null, error: null }; }
-      if (this.op === 'insert') { [].concat(this.p).forEach((r) => T.push({ id: ++seq, ...r })); return { data: null, error: null }; }
+      if (this.op === 'delete') { db[this.t] = T.filter((r) => !match(r)); return { data: null, error: null }; }
+      if (this.op === 'insert') {
+        const added = [].concat(this.p).map((r) => ({ id: ++seq, uploaded_at: new Date().toISOString(), ...r }));
+        T.push(...added);
+        return this.out(added);
+      }
       if (this.op === 'upsert') {
+        const added = [];
         [].concat(this.p).forEach((r) => {
           const ex = T.find((x) => x[this.key] === r[this.key]);
-          ex ? Object.assign(ex, r) : T.push({ id: ++seq, ...r });
+          if (ex) { if (!this.skip) Object.assign(ex, r); return; }
+          const row = { id: ++seq, ...r };
+          T.push(row); added.push(row);
         });
-        return { data: null, error: null };
+        return this.out(added);
       }
       let rows = T.filter(match);
-      if (this.ord) rows = [...rows].sort((a, b) => (a[this.ord] > b[this.ord] ? 1 : a[this.ord] < b[this.ord] ? -1 : 0));
+      if (this.ord) rows = [...rows].sort((a, b) => (a[this.ord] > b[this.ord] ? 1 : a[this.ord] < b[this.ord] ? -1 : 0) * (this.desc ? -1 : 1));
       if (this.lim) rows = rows.slice(0, this.lim);
       if (this.rg) rows = rows.slice(this.rg[0], this.rg[1] + 1);
-      rows = rows.map((r) => ({ ...r }));
-      return { data: this.one ? rows[0] ?? null : rows, error: null };
+      return this.out(rows);
     }
   }
   return {

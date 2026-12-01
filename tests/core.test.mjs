@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {
   weeklyReport, buildingReport, prepareOfferingRows, smsText, smsBatchText,
   missingNumberDonors, matchCategory, parseAmount, parseDate,
+  parseLedgerSheet, ledgerToOfferings, ledgerSummary, settlementSunday,
 } from '../web/js/core.js';
 
 import { WEEK, categories, cid, weekRows, yearlyTotals, campaigns } from './fixture-1129.mjs';
@@ -145,6 +146,71 @@ test('주별 합계 행 + 상세 행으로도 같은 결과 (DB 뷰 사용 시)'
   const a = buildingReport({ offerings: weekRows, ...args });
   const b = buildingReport({ offerings: sums, weekDetail: weekRows, ...args });
   assert.deepEqual(b, a);
+});
+
+// 헌금 프로그램 '일자별 개인별 헌금집계' 엑셀과 같은 모양의 가상 시트 (이름은 가짜)
+const HEAD = ['일자', '번호', '이름', '구역', '십일조', '선교회비(총회)', '후원교회헌금', '후원회비', '건축헌금', '전도집회헌금', '감사헌금', '주일헌금', '특별선교헌금', '기타', '개인계'];
+const ledger = (period, rows, codeRow = true) => [
+  ['일자별 개인별 헌금집계'],
+  [period],
+  ['', '', '', '', '', '', '', '', '', '', '', '', '헌금집계 담당자'],
+  [],
+  ['합      계', '', '인  원', '', 1, 0, 0, 0, 1],
+  ['', '', '금  액', '', 0, 0, 0, 0, 0],
+  HEAD,
+  ...(codeRow ? [['', '', '', '', 11000, 12000, 121000, '', 11300, 11400, 11100, 11200, 11600, '', '']] : []),
+  ...rows,
+  [0, 0, 0, 0], ['', '', ''],
+];
+const L = (date, no, name, amounts) => {
+  const r = [date, no, name + '        ', 11, ...amounts];
+  return [...r, amounts.reduce((a, b) => a + b, 0)];
+};
+
+test('헌금집계 엑셀 읽기: 기간, 머리글, 항목 매핑, 기간 밖 제외', () => {
+  const sheet = ledger('( 2026. 11. 22. ∼ 2026. 11. 28. )', [
+    L('2026. 11. 21. ', 5, '가성도', [10000, 0, 0, 0, 0, 0, 0, 0, 0, 0]),          // 기간 밖
+    L('2026. 11. 22. ', 15, '나성도', [100000, 10000, 20000, 30000, 0, 0, 0, 10000, 0, 50000]),
+    L('2026. 11. 25. ', 15, '나성도', [0, 0, 0, 0, 200000, 0, 0, 0, 0, 0]),         // 같은 사람 다른 날
+    L('2026. 11. 28. ', 99999, '교회일반', [0, 0, 0, 0, 0, 0, 49700, 0, 0, 0]),
+  ], false);
+  const p = parseLedgerSheet(sheet, categories);
+  assert.equal(p.periodStart, '2026-11-22');
+  assert.equal(p.periodEnd, '2026-11-28');
+  assert.deepEqual(p.unknown, ['특별선교헌금']);
+  assert.equal(p.errors.length, 0);
+  assert.equal(p.records.length, 4); // 0 이 들어간 빈 줄은 무시
+  assert.equal(settlementSunday(p.periodEnd), '2026-11-29');
+  assert.equal(settlementSunday('2026-11-29'), '2026-11-29');
+
+  const { rows, outOfPeriod } = ledgerToOfferings(p, { categories, channel: 'online', weekDate: '2026-11-29' });
+  assert.equal(outOfPeriod.length, 1);
+  assert.equal(rows.length, 8); // 22일 6항목 + 25일 1 + 교회일반 1
+  const amt = (code) => rows.filter((r) => r.category_id === cid(code)).reduce((a, r) => a + r.amount, 0);
+  assert.equal(amt('partner'), 20000);  // 후원교회헌금
+  assert.equal(amt('school'), 30000);   // 후원회비
+  assert.equal(amt('retreat'), 50000);  // 기타
+  assert.equal(amt('thanks'), 49700);
+  const s = ledgerSummary(p, categories);
+  assert.equal(s.total, 100000 + 10000 + 20000 + 30000 + 10000 + 50000 + 200000 + 49700);
+  assert.equal(s.people, 3);
+  // 참여인원: 성도×일자 → 15번 2회 + 99999 1회
+  const r = buildingReport({ offerings: rows, yearlyTotals: [], campaigns: [], buildingId: cid('building'), retreatId: cid('retreat'), weekDate: '2026-11-29' });
+  assert.equal(r.total.participants, 3);
+  assert.equal(r.building.participants, 1);
+  // 같은 파일을 다시 올려도 키가 같아 중복 저장되지 않음
+  const again = ledgerToOfferings(parseLedgerSheet(sheet, categories), { categories, channel: 'online', weekDate: '2026-11-29' });
+  assert.deepEqual(again.rows.map((x) => x.dedupe_key), rows.map((x) => x.dedupe_key));
+});
+
+test('헌금집계 엑셀: 모르는 열에 금액이 있거나 개인계가 틀리면 오류', () => {
+  const bad = [...L('2026. 11. 29. ', 7, '다성도', [0, 0, 0, 0, 0, 0, 0, 0, 30000, 0])];
+  const wrongSum = L('2026. 11. 29. ', 8, '라성도', [10000, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  wrongSum[14] = 99999;
+  const p = parseLedgerSheet(ledger('( 2026. 11. 29. ∼ 2026. 11. 29. )', [bad, wrongSum]), categories);
+  assert.equal(p.errors.length, 2);
+  assert.match(p.errors[0].message, /특별선교헌금/);
+  assert.match(p.errors[1].message, /개인계/);
 });
 
 test('보조 함수', () => {

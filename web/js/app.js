@@ -2,6 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { parseOfferingNo } from './core.js';
 import { setupReports, renderDashboard, renderSettlement } from './reports.js';
+import { setupUpload, renderUpload } from './upload.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const $ = (s) => document.querySelector(s);
@@ -34,12 +35,21 @@ function fail(error) {
 const won = (n) => (n == null ? '-' : '₩' + Number(n).toLocaleString('ko-KR'));
 const can = (...roles) => roles.includes(me?.role);
 
-async function readSheet(file) {
+async function firstSheet(file) {
   // SheetJS 공식 CDN (npm 의 0.18.x 는 보안 패치가 없어 사용하지 않음)
   const XLSX = await import('https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs');
-  const wb = XLSX.read(await file.arrayBuffer(), { cellDates: true });
-  const ws = wb.Sheets[wb.SheetNames[0]];
+  const wb = XLSX.read(await file.arrayBuffer(), { cellDates: false });
+  return { XLSX, ws: wb.Sheets[wb.SheetNames[0]] };
+}
+/** 첫 줄을 머리글로 한 객체 배열 */
+async function readSheet(file) {
+  const { XLSX, ws } = await firstSheet(file);
   return XLSX.utils.sheet_to_json(ws, { defval: '' });
+}
+/** 시트 전체를 2차원 배열로 (머리글 위치가 정해지지 않은 서식용) */
+async function readSheetRows(file) {
+  const { XLSX, ws } = await firstSheet(file);
+  return XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
 }
 
 // ---------- 로그인 ----------
@@ -84,6 +94,7 @@ document.querySelectorAll('.logout').forEach((b) =>
 const TABS = [
   { key: 'dashboard', label: '대시보드', roles: ['admin', 'clerk', 'viewer'], render: renderDashboard },
   { key: 'settle', label: '정산', roles: ['admin', 'clerk', 'viewer'], render: renderSettlement },
+  { key: 'upload', label: '헌금 업로드', roles: ['admin', 'clerk'], render: renderUpload },
   { key: 'members', label: '헌금번호·성도 검색', roles: ['admin', 'clerk', 'viewer'], render: renderMembers },
   { key: 'categories', label: '헌금 항목', roles: ['admin', 'clerk'], render: renderCategories },
   { key: 'users', label: '사용자 권한', roles: ['admin'], render: renderUsers },
@@ -237,5 +248,6 @@ async function renderUsers(root) {
 }
 
 setupReports({ h, won, sb });
+setupUpload({ h, won, sb, toast, fail, readSheetRows });
 sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT') show('login'); });
 boot().catch(fail);

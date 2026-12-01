@@ -74,6 +74,15 @@ insert into public.categories (code, name, grp, sort_order, aliases) values
   ('retreat',      '수양관건축헌금',         'other',  100, '{수양관 건축헌금,수양관}')
 on conflict (code) do nothing;
 
+-- 헌금 프로그램 엑셀(일자별 개인별 헌금집계)의 열 이름을 별칭으로 추가 (재실행해도 중복되지 않음)
+update public.categories c set aliases = (select array(select distinct unnest(c.aliases || v.extra)))
+from (values
+  ('partner', '{후원교회헌금}'::text[]),
+  ('school',  '{후원회비}'::text[]),
+  ('retreat', '{기타}'::text[])   -- 11/29 오프라인 '기타' 330,000 = 사진의 수양관건축헌금 현금. 사용자 확인 필요
+) as v(code, extra)
+where c.code = v.code;
+
 -- ---------------------------------------------------------------------
 -- 3. 성도 / 헌금번호
 -- ---------------------------------------------------------------------
@@ -274,10 +283,13 @@ begin
 end $$;
 
 create policy uploads_read  on public.uploads for select using (public.has_role('admin','clerk','viewer','finance'));
-create policy uploads_write on public.uploads for insert with check (
-  (kind in ('online','cash','members') and public.has_role('admin','clerk'))
-  or (kind = 'expense' and public.has_role('admin','finance'))
-);
+create policy uploads_write on public.uploads for all
+  using (
+    (kind in ('online','cash','members') and public.has_role('admin','clerk'))
+    or (kind = 'expense' and public.has_role('admin','finance')))
+  with check (
+    (kind in ('online','cash','members') and public.has_role('admin','clerk'))
+    or (kind = 'expense' and public.has_role('admin','finance')));
 
 -- 지출: admin/finance
 create policy expenses_all on public.expenses for all using (public.has_role('admin','finance')) with check (public.has_role('admin','finance'));

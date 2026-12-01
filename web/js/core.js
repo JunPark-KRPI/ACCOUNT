@@ -193,6 +193,7 @@ export function parseAmount(v) {
 export function parseDate(v) {
   if (v instanceof Date) return v.toISOString().slice(0, 10);
   if (typeof v === 'number') {
+    if (v < 20000) return null; // 0 등 날짜가 아닌 숫자 (20000 = 1954년)
     // 엑셀 일련번호 (1900 날짜 체계)
     const d = new Date(Date.UTC(1899, 11, 30) + v * 86400000);
     return d.toISOString().slice(0, 10);
@@ -270,6 +271,135 @@ export function prepareOfferingRows(rawRows, { categories, members = [], weekDat
     }
   });
   return { accepted, outOfPeriod, errors };
+}
+
+// ---------------------------------------------------------------------
+// 헌금 프로그램 '일자별 개인별 헌금집계' 엑셀 (온라인·오프라인 공통 서식)
+//  - 제목 아래 '( 2026. 11. 22. ∼ 2026. 11. 28. )' 형태의 집계 기간
+//  - 머리글: 일자, 번호, 이름, 구역, [헌금 항목들...], 개인계
+//  - 한 줄 = 한 사람의 하루 헌금 (항목별 금액이 옆으로 나열)
+// ---------------------------------------------------------------------
+
+const LEDGER_FIXED = ['일자', '번호', '이름', '구역', '개인계'];
+
+/** 'YYYY-MM-DD' 에 days 일 더하기 */
+export function addDays(d, days) {
+  const t = new Date(d + 'T00:00:00Z');
+  t.setUTCDate(t.getUTCDate() + days);
+  return t.toISOString().slice(0, 10);
+}
+
+/** 그 날짜가 속한 집계 주일: 일요일이면 그날, 아니면 다음 일요일 */
+export function settlementSunday(d) {
+  const dow = new Date(d + 'T00:00:00Z').getUTCDay(); // 0 = 일
+  return dow === 0 ? d : addDays(d, 7 - dow);
+}
+
+/**
+ * @param rows 시트 전체를 2차원 배열로 (SheetJS sheet_to_json header:1)
+ * @returns {periodStart, periodEnd, columns:[{index,label,category}], unknown:[label], records, errors}
+ */
+export function parseLedgerSheet(rows, categories) {
+  const hi = rows.findIndex((r) => r && norm(r[0]) === '일자' && norm(r[1]) === '번호');
+  if (hi < 0) throw new Error("머리글 줄(일자, 번호, 이름 ...)을 찾지 못했습니다. '헌금집계' 시트가 첫 번째 시트인지 확인하세요.");
+  const head = rows[hi].map((c) => String(c ?? '').trim());
+
+  let periodStart = null, periodEnd = null;
+  for (const r of rows.slice(0, hi)) {
+    const m = String((r || [])[0] ?? '').match(/(\d{4}\.\s*\d{1,2}\.\s*\d{1,2})\.?\s*[∼~\-]\s*(\d{4}\.\s*\d{1,2}\.\s*\d{1,2})/);
+    if (m) { periodStart = parseDate(m[1]); periodEnd = parseDate(m[2]); break; }
+  }
+
+  const columns = [];
+  const unknown = [];
+  head.forEach((label, index) => {
+    if (!label || LEDGER_FIXED.includes(norm(label))) return;
+    const category = matchCategory(categories, label);
+    if (category) columns.push({ index, label, category });
+    else unknown.push({ index, label });
+  });
+  const col = (name) => head.findIndex((h) => norm(h) === name);
+  const iDate = 0, iNo = col('번호'), iName = col('이름'), iZone = col('구역'), iSum = col('개인계');
+
+  const records = [];
+  const errors = [];
+  rows.slice(hi + 1).forEach((r, k) => {
+    if (!r) return;
+    const date = parseDate(r[iDate]);
+    if (!date) return; // 항목 코드 줄, 빈 줄, 합계 줄 등은 건너뜀
+    const line = hi + k + 2;
+    const amounts = {};
+    let sumAll = 0;
+    for (const c of columns) {
+      const v = parseAmount(r[c.index]);
+      if (v) amounts[c.category.code] = (amounts[c.category.code] || 0) + v;
+      sumAll += v;
+    }
+    for (const u of unknown) {
+      const v = parseAmount(r[u.index]);
+      if (v) errors.push({ line, message: `'${u.label}' 열에 금액(${v})이 있지만 어느 헌금 항목인지 정해지지 않았습니다.` });
+      sumAll += v;
+    }
+    if (iSum >= 0 && r[iSum] !== '' && r[iSum] != null && parseAmount(r[iSum]) !== sumAll) {
+      errors.push({ line, message: `개인계(${parseAmount(r[iSum])})와 항목 합(${sumAll})이 다릅니다.` });
+    }
+    records.push({
+      line, date,
+      no: parseOfferingNo(r[iNo]),
+      name: String(r[iName] ?? '').trim() || null,
+      zone: r[iZone] === '' || r[iZone] == null ? null : String(r[iZone]).trim(),
+      amounts,
+    });
+  });
+  return { periodStart, periodEnd, columns, unknown: unknown.map((u) => u.label), records, errors };
+}
+
+/**
+ * 읽은 장부 → 저장할 헌금 행 (금액이 0이 아닌 항목마다 1행)
+ * 집계 기간 밖 날짜는 제외 (요구 3)
+ */
+export function ledgerToOfferings(parsed, { categories, channel, weekDate }) {
+  const byCode = new Map(categories.map((c) => [c.code, c]));
+  const rows = [];
+  const outOfPeriod = [];
+  const seen = new Map();
+  for (const r of parsed.records) {
+    if ((parsed.periodStart && r.date < parsed.periodStart) || (parsed.periodEnd && r.date > parsed.periodEnd)) {
+      outOfPeriod.push(r.line);
+      continue;
+    }
+    for (const [code, amount] of Object.entries(r.amounts)) {
+      const base = [channel, r.date, r.no ?? norm(r.name), code, amount].join('|');
+      const n = (seen.get(base) || 0) + 1;
+      seen.set(base, n);
+      rows.push({
+        week_date: weekDate,
+        tx_date: r.date,
+        channel,
+        category_id: byCode.get(code).id,
+        offering_no: r.no,
+        donor_name: r.name,
+        amount,
+        memo: r.zone ? `구역 ${r.zone}` : null,
+        number_written: r.no != null,
+        dedupe_key: base + '|' + n,
+      });
+    }
+  }
+  return { rows, outOfPeriod };
+}
+
+/** 확인 화면용: 항목별 합계와 인원(금액이 있는 줄 수) */
+export function ledgerSummary(parsed, categories) {
+  const out = categories.map((c) => ({ code: c.code, name: c.name, amount: 0, count: 0 }));
+  const by = new Map(out.map((o) => [o.code, o]));
+  let people = 0;
+  for (const r of parsed.records) {
+    if ((parsed.periodStart && r.date < parsed.periodStart) || (parsed.periodEnd && r.date > parsed.periodEnd)) continue;
+    if (Object.keys(r.amounts).length) people++;
+    for (const [code, a] of Object.entries(r.amounts)) { by.get(code).amount += a; by.get(code).count++; }
+  }
+  return { lines: out, total: out.reduce((a, o) => a + o.amount, 0), people };
 }
 
 // ---------------------------------------------------------------------

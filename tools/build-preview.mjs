@@ -12,6 +12,8 @@ const must = (s, from, to) => {
 const reportsSrc = must(read('web/js/reports.js'), "onclick: () => window.print()",
   "onclick: () => toast('미리보기 창에서는 인쇄가 막혀 있습니다. PC의 실제 프로그램(localhost:8000)에서 눌러 주세요.')");
 const core = read('web/js/core.js').replace(/^export /gm, '');
+const upload = '(() => {\n' + read('web/js/upload.js').replace(/^import .*$/gm, '').replace(/^export /gm, '') +
+  '\nreturn { setupUpload, renderUpload };\n})()';
 const reports = '(() => {\n' + reportsSrc.replace(/^import .*$/gm, '').replace(/^export /gm, '') +
   '\nreturn { setupReports, renderDashboard, renderSettlement };\n})()';
 let app = read('web/js/app.js');
@@ -69,6 +71,7 @@ window.__DEMO__.cid = (code) => window.__DEMO__.categories.find((c) => c.code ==
 {
 ${core}
 const { setupReports, renderDashboard, renderSettlement } = ${reports};
+const { setupUpload, renderUpload } = ${upload};
 ${preview}
 ${app}
 }
