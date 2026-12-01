@@ -91,3 +91,17 @@ td.bad { color: var(--danger); font-weight: 700; }
 table.pick tr[tabindex] { cursor: pointer; }
 table.pick tr[tabindex]:hover td, table.pick tr.on td { background: var(--head); }
 @media print { table.count { min-width: 0; font-size: 11px; } input.qty { border: 0; padding: 0; } }
+
+/* 헌금번호 명단 PDF (화면 밖에서 그려 PDF 로 만든다) */
+.pdf-hold { position: fixed; left: -10000px; top: 0; }
+.pdf-root { width: 794px; background: #fff; color: #000; }
+.pdf-page { width: 794px; height: 1090px; padding: 36px 40px; box-sizing: border-box; overflow: hidden; }
+.pdf-page + .pdf-page { page-break-before: always; }
+.pdf-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; font-size: 15px; }
+.pdf-head span { font-size: 11px; color: #444; }
+.pdf-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+table.pdf-col { width: 100%; border-collapse: collapse; font-size: 11px; }
+table.pdf-col th, table.pdf-col td { border: 1px solid #999; padding: 2px 5px; height: 22px; white-space: nowrap; overflow: hidden; }
+table.pdf-col th { background: #eef1f6; }
+table.pdf-col td.n { text-align: right; width: 44px; }
+table.pdf-col td.c { text-align: center; width: 40px; }

@@ -125,10 +125,73 @@ export async function renderLookup(root) {
       form, affList, msg);
   }
 
+  const pdfNo = h('button', { class: 'secondary', onclick: () => exportPdf('no').catch(fail) }, 'PDF · 헌금번호순');
+  const pdfName = h('button', { class: 'secondary', onclick: () => exportPdf('name').catch(fail) }, 'PDF · 이름순');
+  async function exportPdf(order) {
+    const btn = order === 'no' ? pdfNo : pdfName;
+    const label = btn.textContent;
+    btn.disabled = true; btn.textContent = 'PDF 만드는 중...';
+    try {
+      const all = [];
+      for (let from = 0; ; from += 1000) {
+        const { data, error: e } = await sb.from('members').select('offering_no,name,zone,affiliation').order('offering_no').range(from, from + 999);
+        if (e) throw e;
+        all.push(...data);
+        if (data.length < 1000) break;
+      }
+      const rows = all.filter((m) => m.offering_no >= 1 && m.offering_no <= 999); // 1~3자리 번호만 (5자리 코드 제외)
+      if (order === 'name') rows.sort((a, b) => a.name.localeCompare(b.name, 'ko') || a.offering_no - b.offering_no);
+      if (!rows.length) return toast('1~3자리 헌금번호가 없습니다.');
+      await membersPdf(rows, order);
+      logAccess('헌금번호 조회', `헌금번호 명단 PDF (${order === 'no' ? '번호순' : '이름순'}, ${rows.length}명)`);
+    } finally { btn.disabled = false; btn.textContent = label; }
+  }
+
   root.append(addCard || '', h('section', { class: 'card' },
-    h('h2', {}, '헌금번호 조회'),
+    h('div', { class: 'title-row' }, h('h2', {}, '헌금번호 조회'), h('span', { class: 'row', style: 'margin-left:auto' }, pdfNo, pdfName)),
     h('div', { class: 'row' }, h('label', {}, '이름 또는 헌금번호', q), h('button', { onclick: () => search().catch(fail) }, '조회')),
     h('p', { class: 'muted' }, can('admin', 'clerk') ? '목록에서 성도를 누르면 헌금내역이 아래에 나옵니다.' : '헌금번호와 이름을 찾을 수 있습니다. 헌금 내역은 관리자·집계부만 볼 수 있습니다.'),
     list),
   detail);
+}
+
+// ---------- 헌금번호 명단 PDF ----------
+// 한글 글꼴을 PDF 에 넣기 어렵기 때문에, 화면에 A4 크기 페이지를 그린 뒤 그림으로 PDF 를 만든다 (html2pdf)
+function loadHtml2pdf() {
+  if (window.html2pdf) return Promise.resolve(window.html2pdf);
+  return new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+    s.onload = () => res(window.html2pdf);
+    s.onerror = () => rej(new Error('PDF 도구를 불러오지 못했습니다. 인터넷 연결을 확인하세요.'));
+    document.head.append(s);
+  });
+}
+
+const PER_COL = 42; // 한 단에 들어가는 줄 수 (A4 세로, 2단)
+async function membersPdf(rows, order) {
+  const html2pdf = await loadHtml2pdf();
+  const stamp = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+  const title = `헌금번호 명단 (${order === 'no' ? '헌금번호순' : '이름순'})`;
+  const pages = [];
+  for (let i = 0; i < rows.length; i += PER_COL * 2) pages.push(rows.slice(i, i + PER_COL * 2));
+  const col = (list) => h('table', { class: 'pdf-col' },
+    h('tr', {}, ['번호', '이름', '구역', '소속'].map((t) => h('th', {}, t))),
+    list.map((m) => h('tr', {}, h('td', { class: 'n' }, m.offering_no), h('td', {}, m.name), h('td', { class: 'c' }, m.zone || ''), h('td', {}, m.affiliation || ''))));
+  const box = h('div', { class: 'pdf-root' },
+    pages.map((pg, i) => h('div', { class: 'pdf-page' },
+      h('div', { class: 'pdf-head' }, h('b', {}, title), h('span', {}, `${stamp} · ${rows.length}명 · ${i + 1}/${pages.length}쪽`)),
+      h('div', { class: 'pdf-cols' }, col(pg.slice(0, PER_COL)), pg.length > PER_COL ? col(pg.slice(PER_COL)) : h('div')))));
+  const hold = h('div', { class: 'pdf-hold' }, box); // 화면 밖 보관용 (html2pdf 는 box 를 복사해 그린다)
+  document.body.append(hold);
+  try {
+    await html2pdf().set({
+      margin: 0,
+      filename: `헌금번호명단_${order === 'no' ? '번호순' : '이름순'}_${stamp}.pdf`,
+      image: { type: 'jpeg', quality: 0.95 },
+      html2canvas: { scale: 2, useCORS: true },
+      jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+      pagebreak: { mode: ['css'] },
+    }).from(box).save();
+  } finally { hold.remove(); }
 }

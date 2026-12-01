@@ -124,6 +124,63 @@ function open(tab) {
   tab.render($('#content')).catch(fail);
 }
 
+// ---------- 마이페이지: 본인 이름·소속·비밀번호 ----------
+$('#mypage-btn').addEventListener('click', () => {
+  document.querySelectorAll('#tabs button').forEach((b) => b.classList.remove('active'));
+  $('#content').replaceChildren();
+  renderMyPage($('#content')).catch(fail);
+});
+
+async function renderMyPage(root) {
+  const name = h('input', { id: 'my-name', value: me.display_name || '', autocomplete: 'name' });
+  const aff = h('input', { id: 'my-aff', value: me.affiliation || '' });
+  const infoMsg = h('p', { class: 'muted' });
+  const info = h('form', {},
+    h('label', {}, '이름', name), h('label', {}, '소속', aff),
+    h('button', { type: 'submit' }, '저장'), infoMsg);
+  info.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const patch = { display_name: name.value.trim() || null, affiliation: aff.value.trim() || null };
+    const { error } = await sb.from('profiles').update(patch).eq('id', me.id);
+    if (error) return fail(error);
+    Object.assign(me, patch);
+    $('#me-label').textContent = `${me.display_name || me.email} (${ROLE_LABEL[me.role]})`;
+    infoMsg.textContent = '저장했습니다.';
+    toast('저장했습니다');
+  });
+
+  const cur = h('input', { type: 'password', id: 'my-cur', autocomplete: 'current-password' });
+  const pw1 = h('input', { type: 'password', id: 'my-pw1', autocomplete: 'new-password', minlength: '8' });
+  const pw2 = h('input', { type: 'password', id: 'my-pw2', autocomplete: 'new-password' });
+  const pwMsg = h('p', { class: 'muted' });
+  const pw = h('form', {},
+    h('label', {}, '현재 비밀번호', cur), h('label', {}, '새 비밀번호 (8자 이상)', pw1), h('label', {}, '새 비밀번호 확인', pw2),
+    h('button', { type: 'submit' }, '비밀번호 바꾸기'), pwMsg);
+  pw.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    pwMsg.className = 'error';
+    if (pw1.value.length < 8) return (pwMsg.textContent = '새 비밀번호는 8자 이상이어야 합니다.');
+    if (pw1.value !== pw2.value) return (pwMsg.textContent = '새 비밀번호 두 칸이 서로 다릅니다.');
+    if (pw1.value === cur.value) return (pwMsg.textContent = '지금 비밀번호와 다른 비밀번호를 넣어 주세요.');
+    // 자리를 비운 사이 다른 사람이 바꾸지 못하도록 현재 비밀번호를 먼저 확인
+    const { error: e1 } = await sb.auth.signInWithPassword({ email: me.email, password: cur.value });
+    if (e1) return (pwMsg.textContent = '현재 비밀번호가 맞지 않습니다.');
+    const { error: e2 } = await sb.auth.updateUser({ password: pw1.value });
+    if (e2) return (pwMsg.textContent = '바꾸지 못했습니다: ' + e2.message);
+    pw.reset();
+    pwMsg.className = 'muted';
+    pwMsg.textContent = '비밀번호를 바꿨습니다. 다음 로그인부터 새 비밀번호를 쓰세요.';
+    toast('비밀번호를 바꿨습니다');
+  });
+
+  root.append(h('div', { class: 'grid2' },
+    h('section', { class: 'card' },
+      h('h2', {}, '마이페이지'),
+      h('p', { class: 'muted' }, `${me.email} · ${ROLE_LABEL[me.role]} (역할은 관리자만 바꿀 수 있습니다)`),
+      info),
+    h('section', { class: 'card' }, h('h2', {}, '비밀번호 변경'), pw)));
+}
+
 // ---------- 헌금 항목 관리 ----------
 async function renderCategories(root) {
   const { data, error } = await sb.from('categories').select('*').order('sort_order');

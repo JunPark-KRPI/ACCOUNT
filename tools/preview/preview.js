@@ -149,6 +149,7 @@ function mockClient() {
     auth: {
       getSession: async () => ({ data: { session } }),
       signInWithPassword: async () => { session = { user: { id: 'u1', email: 'demo@church.kr' } }; return { error: null }; },
+      updateUser: async () => ({ data: {}, error: null }),
       signOut: async () => { session = null; listeners.forEach((f) => f('SIGNED_OUT')); },
       onAuthStateChange: (f) => listeners.push(f),
     },

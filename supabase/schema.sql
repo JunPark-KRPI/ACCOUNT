@@ -41,6 +41,21 @@ create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
 
+-- 관리자가 아닌 사용자는 본인 역할·이메일을 바꿀 수 없다 (SQL Editor 처럼 로그인 없이 실행하는 경우는 허용)
+create or replace function public.profiles_guard()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is not null
+     and coalesce((select role from public.profiles where id = auth.uid()), 'pending') <> 'admin'
+     and (new.role is distinct from old.role or new.email is distinct from old.email or new.id is distinct from old.id) then
+    raise exception '역할과 이메일은 관리자만 바꿀 수 있습니다.';
+  end if;
+  return new;
+end $$;
+drop trigger if exists profiles_guard on public.profiles;
+create trigger profiles_guard before update on public.profiles
+  for each row execute function public.profiles_guard();
+
 -- 현재 로그인한 사용자의 역할 (RLS 정책에서 사용)
 create or replace function public.my_role()
 returns text language sql stable security definer set search_path = public as $$
@@ -367,6 +382,8 @@ end $$;
 -- profiles: 본인 행은 읽기, 관리자는 전체 읽기/역할 변경
 create policy profiles_self_read  on public.profiles for select using (id = auth.uid() or public.has_role('admin'));
 create policy profiles_admin_upd  on public.profiles for update using (public.has_role('admin')) with check (public.has_role('admin'));
+-- 마이페이지: 본인 행은 고칠 수 있다. 단 이름·소속만 (역할·이메일은 아래 트리거가 막음)
+create policy profiles_self_upd   on public.profiles for update using (id = auth.uid()) with check (id = auth.uid());
 
 -- 항목: 승인된 사용자 모두 읽기, 관리자/집계부만 수정
 create policy categories_read  on public.categories for select using (public.has_role('admin','clerk','viewer'));
