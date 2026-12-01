@@ -251,7 +251,7 @@ test('안내문자: 기본 문구와 사용자 문구 치환', () => {
   const m = { name: '가성도', offering_no: 77, gender: null, phone: '010-0000-0000', zone: '15', affiliation: '청년회' };
   assert.match(smsText(m), /성도님의 헌금번호는 77번 입니다/);
   assert.match(smsText(m, DEFAULT_SMS_TEMPLATE), /예시\) 77번_가성도/);
-  assert.equal(smsText(m, '{이름}({소속}/{구역}) {호칭} {헌금번호}번 {없는칸}'), '가성도(청년회/15) 성도님 77번 {없는칸}');
+  assert.equal(smsText(m, '{이름} {호칭} {헌금번호}번 {전화번호} {소속} {없는칸}'), '가성도 성도님 77번 010-0000-0000 {소속} {없는칸}');
   assert.match(smsBatchText([m], '안녕 {이름}'), /\[받는 사람\] 가성도 \/ 010-0000-0000 \/ 77번[\s\S]*안녕 가성도/);
 });
 

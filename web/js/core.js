@@ -503,7 +503,7 @@ export const DEFAULT_SMS_TEMPLATE = [
   '익월부터는 해당 헌금번호를 꼭 이름과 함께 기재해 주시길 부탁드립니다.',
 ].join('\n');
 
-export const SMS_FIELDS = ['이름', '헌금번호', '호칭', '전화번호', '구역', '소속'];
+export const SMS_FIELDS = ['이름', '헌금번호', '호칭', '전화번호'];
 
 export function smsText(member, template = DEFAULT_SMS_TEMPLATE) {
   const v = {
@@ -511,10 +511,8 @@ export function smsText(member, template = DEFAULT_SMS_TEMPLATE) {
     헌금번호: member.offering_no ?? '',
     호칭: honorific(member.gender),
     전화번호: member.phone ?? '',
-    구역: member.zone ?? '',
-    소속: member.affiliation ?? '',
   };
-  return template.replace(/\{(이름|헌금번호|호칭|전화번호|구역|소속)\}/g, (_, k) => String(v[k]));
+  return template.replace(/\{(이름|헌금번호|호칭|전화번호)\}/g, (_, k) => String(v[k]));
 }
 
 /** 해당 주에 헌금번호 없이 온라인 입금한 성도 (헌금번호가 등록된 사람만) */
