@@ -62,16 +62,16 @@ create table if not exists public.categories (
 );
 
 insert into public.categories (code, name, grp, sort_order, aliases) values
-  ('tithe',        '십일조',               'general', 10, '{}'),
-  ('thanks',       '감사헌금',             'general', 20, '{}'),
-  ('revival',      '전도집회헌금',         'general', 30, '{집회헌금}'),
-  ('etc',          '기타헌금(서적부)',     'general', 40, '{기타헌금}'),
-  ('mission',      '선교회비(총회)',       'other',   50, '{선교헌금(총회),선교헌금}'),
-  ('partner',      '후원교회(광주수완)',   'other',   60, '{해외선교헌금(후원교회),해외선교헌금,후원교회}'),
-  ('school',       '교회학교 후원회비',    'other',   70, '{교회학교후원,교회학교후원회비}'),
-  ('sunday',       '주일헌금',             'other',   80, '{}'),
-  ('building',     '건축헌금',             'other',   90, '{}'),
-  ('retreat',      '수양관건축헌금',       'other',  100, '{수양관 건축헌금,수양관}')
+  ('tithe',        '십일조',                 'general', 10, '{}'),
+  ('thanks',       '감사헌금',               'general', 20, '{}'),
+  ('revival',      '집회헌금',               'general', 30, '{전도집회헌금}'),
+  ('etc',          '기타헌금',               'general', 40, '{기타헌금(서적부)}'),
+  ('mission',      '선교헌금(총회)',         'other',   50, '{선교회비(총회),선교회비,선교헌금}'),
+  ('partner',      '해외선교헌금(후원교회)', 'other',   60, '{후원교회(광주수완),해외선교헌금,후원교회}'),
+  ('school',       '교회학교후원',           'other',   70, '{교회학교 후원회비,교회학교후원회비}'),
+  ('sunday',       '주일헌금',               'other',   80, '{}'),
+  ('building',     '건축헌금',               'other',   90, '{}'),
+  ('retreat',      '수양관건축헌금',         'other',  100, '{수양관 건축헌금,수양관}')
 on conflict (code) do nothing;
 
 -- ---------------------------------------------------------------------
@@ -135,12 +135,18 @@ create index if not exists offerings_member_idx on public.offerings (member_id);
 -- ---------------------------------------------------------------------
 create table if not exists public.campaigns (
   category_id  int primary key references public.categories(id),
-  goal_amount  bigint,   -- 교회 전체 목표금액
-  pledge_amount bigint,  -- 작정 총액 (보고서 '작정액')
-  start_year   int
+  goal_amount  bigint,   -- 교회 전체 목표금액 (나중에 입력, 지금은 비움)
+  pledge_amount bigint,  -- 작정 총액 (보고서 '작정액', 나중에 입력, 지금은 비움)
+  start_year   int       -- 보고서 연도별 합계를 시작하는 해
 );
 
--- 성도별 작정 (선택 사항)
+-- 목표·작정 금액은 비워 두고 시작 연도만 지정 (2023년 합계에는 그 이전 누계가 포함됨)
+insert into public.campaigns (category_id, start_year)
+select id, case code when 'building' then 2023 else 2024 end
+from public.categories where code in ('building','retreat')
+on conflict (category_id) do nothing;
+
+-- 성도별 작정 (선택 사항, 건축헌금용. 수양관은 개인별 작정 없음)
 create table if not exists public.pledges (
   id          serial primary key,
   category_id int not null references public.categories(id),
@@ -151,7 +157,8 @@ create table if not exists public.pledges (
 
 -- ---------------------------------------------------------------------
 -- 7. 과거 연도 이월 합계 (프로그램 도입 전 데이터)
---   건축헌금 2023년처럼 상세 내역 없이 합계만 있는 연도를 입력
+--   상세 내역 없이 합계만 있는 연도를 입력
+--   건축헌금 2023년 합계는 2022년 이전 누계까지 포함한 금액으로 입력 (확인됨)
 --   category_id 가 null 이면 '전체 헌금' 합계
 -- ---------------------------------------------------------------------
 create table if not exists public.yearly_totals (

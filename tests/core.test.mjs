@@ -12,11 +12,11 @@ const WEEK = '2026-11-29';
 const categories = [
   ['tithe', '십일조', 'general', 10, []],
   ['thanks', '감사헌금', 'general', 20, []],
-  ['revival', '전도집회헌금', 'general', 30, ['집회헌금']],
-  ['etc', '기타헌금(서적부)', 'general', 40, ['기타헌금']],
-  ['mission', '선교회비(총회)', 'other', 50, ['선교헌금(총회)']],
-  ['partner', '후원교회(광주수완)', 'other', 60, ['해외선교헌금(후원교회)']],
-  ['school', '교회학교 후원회비', 'other', 70, ['교회학교후원']],
+  ['revival', '집회헌금', 'general', 30, ['전도집회헌금']],
+  ['etc', '기타헌금', 'general', 40, ['기타헌금(서적부)']],
+  ['mission', '선교헌금(총회)', 'other', 50, ['선교회비(총회)']],
+  ['partner', '해외선교헌금(후원교회)', 'other', 60, ['후원교회(광주수완)']],
+  ['school', '교회학교후원', 'other', 70, ['교회학교 후원회비']],
   ['sunday', '주일헌금', 'other', 80, []],
   ['building', '건축헌금', 'other', 90, []],
   ['retreat', '수양관건축헌금', 'other', 100, []],
@@ -144,7 +144,7 @@ test('업로드: 기간 밖 거래 제외, 별칭 인식, 헌금번호 연결, �
   const raw = [
     { 일자: '2026-11-22', 구분: '온라인', 헌금번호: '', 이름: '홍길동', 헌금종류: '십일조', 금액: '100,000' }, // 전주 → 제외
     { 일자: '2026.11.25', 구분: '온라인', 헌금번호: '', 이름: '홍길동', 헌금종류: '십일조', 금액: '₩100,000' },
-    { 일자: '2026-11-26', 구분: '온라인', 헌금번호: '45번', 이름: '김자매', 헌금종류: '집회헌금', 금액: 30000 },
+    { 일자: '2026-11-26', 구분: '온라인', 헌금번호: '45번', 이름: '김자매', 헌금종류: '전도집회헌금', 금액: 30000 },
     { 일자: '2026-11-26', 구분: '온라인', 헌금번호: '45번', 이름: '김자매', 헌금종류: '집회헌금', 금액: 30000 }, // 같은 날 같은 금액 2건
     { 일자: '2026-11-27', 구분: '현금', 이름: '이무명', 헌금종류: '없는항목', 금액: 1000 },
   ];
@@ -172,8 +172,21 @@ test('업로드: 기간 밖 거래 제외, 별칭 인식, 헌금번호 연결, �
   assert.match(smsText(members[1]), /자매님의 헌금번호는 45번/);
 });
 
+test('작정액이 비어 있으면 남은 금액·진행률은 비워 둔다', () => {
+  const r = buildingReport({
+    offerings: weekRows, yearlyTotals,
+    campaigns: [{ category_id: cid('building'), pledge_amount: null, start_year: 2023 }, { category_id: cid('retreat'), start_year: 2024 }],
+    buildingId: cid('building'), retreatId: cid('retreat'), weekDate: WEEK,
+  });
+  assert.equal(r.building.pledge, null);
+  assert.equal(r.building.remaining, null);
+  assert.equal(r.building.progress, null);
+  assert.equal(r.building.cumulative.total, 3_063_915_541);
+  assert.equal(r.retreat.remaining, null);
+});
+
 test('보조 함수', () => {
-  assert.equal(matchCategory(categories, ' 교회학교후원 ').code, 'school');
+  assert.equal(matchCategory(categories, ' 교회학교 후원회비 ').code, 'school');
   assert.equal(parseAmount('-'), 0);
   assert.equal(parseDate('2026년 11월 29일'), '2026-11-29');
   assert.equal(parseDate(46355), '2026-11-29');
