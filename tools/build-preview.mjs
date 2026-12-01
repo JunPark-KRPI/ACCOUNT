@@ -60,10 +60,11 @@ ${css}</style>
 <div class="preview-bar">
   <strong>미리보기</strong>
   <span>가짜 데이터로 동작하며 로그인 없이 열립니다. 바꾼 내용은 새로고침하면 사라집니다.</span>
-  <label style="margin:0">역할 바꿔 보기
+  <label style="margin:0">역할·화면 바꿔 보기
     <select id="preview-role">
       <option value="admin">관리자</option><option value="clerk">집계부</option>
       <option value="viewer">임원</option><option value="pending">승인 대기</option>
+      <option value="link:invite">초대 메일 링크로 들어옴</option><option value="link:recovery">비밀번호 재설정 링크로 들어옴</option>
     </select>
   </label>
 </div>

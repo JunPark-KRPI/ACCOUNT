@@ -101,6 +101,7 @@ function mockClient() {
     limit(n) { this.lim = n; return this; }
     range(a, b) { this.rg = [a, b]; return this; }
     single() { this.one = true; return this; }
+    maybeSingle() { this.one = true; return this; }
     update(p) { this.op = 'update'; this.p = p; return this; }
     delete() { this.op = 'delete'; return this; }
     insert(p) { this.op = 'insert'; this.p = p; this.ret = false; return this; }
@@ -158,6 +159,7 @@ function mockClient() {
       getSession: async () => ({ data: { session } }),
       signInWithPassword: async () => { session = { user: { id: 'u1', email: 'demo@church.kr' } }; return { error: null }; },
       updateUser: async () => ({ data: {}, error: null }),
+      resetPasswordForEmail: async () => ({ data: {}, error: null }),
       signOut: async () => { session = null; listeners.forEach((f) => f('SIGNED_OUT')); },
       onAuthStateChange: (f) => listeners.push(f),
     },
@@ -181,6 +183,13 @@ const PREVIEW_TABS = [];
 // 역할 바꿔 보기
 const roleSel = document.getElementById('preview-role');
 roleSel.addEventListener('change', () => {
+  if (roleSel.value.startsWith('link:')) {
+    // 메일 링크로 들어온 상황 흉내: 초대받은 사람은 승인 대기 상태
+    window.__authLink = { type: roleSel.value.slice(5) };
+    db.profiles.find((p) => p.id === 'u1').role = roleSel.value === 'link:invite' ? 'pending' : 'admin';
+    return boot().catch(fail);
+  }
+  window.__authLink = {};
   db.profiles.find((p) => p.id === 'u1').role = roleSel.value;
   boot().catch(fail);
 });

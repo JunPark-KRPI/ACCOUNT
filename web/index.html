@@ -9,6 +9,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nanum+Gothic:wght@400;700;800&display=swap">
   <link rel="stylesheet" href="css/style.css">
+  <script>
+    // 초대·비밀번호 재설정 메일의 링크로 들어온 경우, Supabase 가 주소 뒤(#...)를 지우기 전에 종류를 기억해 둔다
+    (function () {
+      var q = new URLSearchParams(location.hash.slice(1));
+      window.__authLink = { type: q.get('type'), error: q.get('error_code') || q.get('error'), errorText: q.get('error_description') };
+    })();
+  </script>
 </head>
 <body>
   <!-- 불러오는 중 (프로그램이 끝까지 안 뜨면 이 화면에 원인이 표시됨) -->
@@ -29,6 +36,37 @@
       <label>비밀번호 <input type="password" name="password" required autocomplete="current-password"></label>
       <button type="submit">로그인</button>
       <p id="login-error" class="error" role="alert"></p>
+      <p class="login-help"><button type="button" id="forgot-btn" class="linklike">비밀번호를 잊으셨나요?</button></p>
+    </form>
+  </main>
+
+  <!-- 비밀번호 찾기: 재설정 메일 보내기 -->
+  <main id="forgot-view" class="center" hidden>
+    <form id="forgot-form" class="card narrow">
+      <h1 class="login-title">비밀번호 찾기</h1>
+      <p class="muted">가입한 이메일을 적으면 비밀번호를 새로 정하는 링크를 보내 드립니다.</p>
+      <label>이메일 <input type="email" name="email" required autocomplete="username"></label>
+      <button type="submit">재설정 메일 보내기</button>
+      <p id="forgot-msg" role="status"></p>
+      <p class="login-help"><button type="button" class="linklike to-login">로그인으로 돌아가기</button></p>
+    </form>
+  </main>
+
+  <!-- 비밀번호 설정 (초대 메일·재설정 메일의 링크로 들어왔을 때) -->
+  <main id="setpw-view" class="center" hidden>
+    <form id="setpw-form" class="card narrow">
+      <img class="logo login-logo" src="img/logo.png" alt="대한예수교침례회 광주수완교회">
+      <h1 class="login-title" id="setpw-title">비밀번호 설정</h1>
+      <p class="muted" id="setpw-desc"></p>
+      <label>이메일 <input type="email" id="setpw-email" readonly autocomplete="username"></label>
+      <div id="setpw-profile">
+        <label>이름 <input id="setpw-name" required autocomplete="name"></label>
+        <label>소속 <input id="setpw-aff" placeholder="예: 집계부, 재정부"></label>
+      </div>
+      <label>새 비밀번호 (8자 이상) <input type="password" id="setpw-pw1" required minlength="8" autocomplete="new-password"></label>
+      <label>새 비밀번호 확인 <input type="password" id="setpw-pw2" required minlength="8" autocomplete="new-password"></label>
+      <button type="submit">비밀번호 저장</button>
+      <p id="setpw-error" class="error" role="alert"></p>
     </form>
   </main>
 

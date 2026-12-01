@@ -56,7 +56,19 @@ async function readSheetRows(file) {
 // ---------- 로그인 ----------
 async function boot() {
   const { data: { session } } = await sb.auth.getSession();
+  const link = window.__authLink || {};
+  if (link.error) {
+    // 링크가 만료됐거나 이미 쓴 링크
+    window.__authLink = {};
+    history.replaceState(null, '', location.pathname + location.search);
+    show('login');
+    $('#login-error').textContent = /expired|invalid/i.test((link.error || '') + (link.errorText || ''))
+      ? '메일의 링크가 만료되었거나 이미 사용되었습니다. 비밀번호 찾기로 새 링크를 받거나, 관리자에게 초대를 다시 요청하세요.'
+      : '링크로 들어오지 못했습니다: ' + (link.errorText || link.error);
+    return;
+  }
   if (!session) return show('login');
+  if (link.type === 'invite' || link.type === 'recovery' || link.type === 'signup') return showSetPassword(session, link.type);
   let { data, error } = await sb.from('profiles').select('id,email,role,display_name,affiliation').eq('id', session.user.id).single();
   if (error && /does not exist/i.test(error.message || '')) {
     // schema.sql 최신본을 아직 실행하지 않은 DB: 로그인은 되게 하고 안내만 띄운다
@@ -75,7 +87,7 @@ async function boot() {
 }
 
 function show(view) {
-  for (const v of ['boot', 'login', 'pending', 'app']) $(`#${v}-view`).hidden = v !== view;
+  for (const v of ['boot', 'login', 'forgot', 'setpw', 'pending', 'app']) $(`#${v}-view`).hidden = v !== view;
 }
 
 $('#login-form').addEventListener('submit', async (e) => {
@@ -92,6 +104,75 @@ $('#login-form').addEventListener('submit', async (e) => {
       '로그인 실패: ' + m;
   } else boot();
 });
+// ---------- 비밀번호 찾기 / 비밀번호 설정 ----------
+$('#forgot-btn').addEventListener('click', () => {
+  $('#forgot-form').email.value = $('#login-form').email.value;
+  $('#forgot-msg').textContent = '';
+  show('forgot');
+});
+document.querySelectorAll('.to-login').forEach((b) => b.addEventListener('click', () => show('login')));
+$('#forgot-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const msg = $('#forgot-msg');
+  const btn = e.target.querySelector('button[type=submit]');
+  btn.disabled = true;
+  msg.className = 'muted'; msg.textContent = '보내는 중...';
+  const { error } = await sb.auth.resetPasswordForEmail(e.target.email.value.trim(), { redirectTo: location.origin + location.pathname });
+  btn.disabled = false;
+  if (error) {
+    msg.className = 'error';
+    msg.textContent = /rate|security purposes/i.test(error.message || '') ? '잠시 뒤에 다시 시도하세요. (메일은 짧은 시간에 여러 번 보낼 수 없습니다)' : '보내지 못했습니다: ' + error.message;
+  } else {
+    // 가입되지 않은 주소인지는 알려 주지 않는다 (남의 가입 여부를 떠보지 못하게)
+    msg.className = 'ok';
+    msg.textContent = '가입된 이메일이면 몇 분 안에 메일이 옵니다. 메일의 링크를 누르면 비밀번호 설정 화면이 열립니다. 메일이 안 보이면 스팸함도 확인하세요.';
+  }
+});
+
+async function showSetPassword(session, type) {
+  const invite = type !== 'recovery';
+  $('#setpw-title').textContent = invite ? '가입 완료: 비밀번호 설정' : '비밀번호 다시 설정';
+  $('#setpw-desc').textContent = invite
+    ? '초대를 받으셨습니다. 이름·소속과 앞으로 쓸 비밀번호를 정해 주세요. 저장한 뒤 관리자가 역할을 지정하면 이용할 수 있습니다.'
+    : '새로 쓸 비밀번호를 정해 주세요.';
+  $('#setpw-email').value = session.user.email || '';
+  $('#setpw-profile').hidden = !invite;
+  $('#setpw-name').required = invite;
+  const { data } = await sb.from('profiles').select('display_name,affiliation').eq('id', session.user.id).maybeSingle();
+  $('#setpw-name').value = data?.display_name || '';
+  $('#setpw-aff').value = data?.affiliation || '';
+  $('#setpw-error').textContent = '';
+  show('setpw');
+}
+$('#setpw-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const err = $('#setpw-error');
+  const pw1 = $('#setpw-pw1').value, pw2 = $('#setpw-pw2').value;
+  if (pw1.length < 8) return (err.textContent = '비밀번호는 8자 이상으로 정해 주세요.');
+  if (pw1 !== pw2) return (err.textContent = '두 비밀번호가 서로 다릅니다.');
+  const btn = e.target.querySelector('button[type=submit]');
+  btn.disabled = true; err.textContent = '';
+  try {
+    const { data: { session } } = await sb.auth.getSession();
+    if (!session) throw new Error('링크의 로그인 정보가 없습니다. 메일의 링크를 다시 눌러 주세요.');
+    const { error } = await sb.auth.updateUser({ password: pw1 });
+    if (error) throw new Error(/same|different from the old/i.test(error.message || '') ? '예전과 같은 비밀번호입니다. 다른 비밀번호로 정해 주세요.' : /weak|short|characters/i.test(error.message || '') ? '비밀번호가 너무 단순합니다. 더 길게 정해 주세요.' : error.message);
+    if (!$('#setpw-profile').hidden) {
+      const { error: e2 } = await sb.from('profiles').update({ display_name: $('#setpw-name').value.trim() || null, affiliation: $('#setpw-aff').value.trim() || null }).eq('id', session.user.id);
+      if (e2) toast('비밀번호는 저장했지만 이름·소속은 저장하지 못했습니다. 마이페이지에서 다시 적어 주세요.');
+    }
+    window.__authLink = {};
+    history.replaceState(null, '', location.pathname + location.search);
+    $('#setpw-pw1').value = $('#setpw-pw2').value = '';
+    toast('비밀번호를 저장했습니다');
+    await boot();
+  } catch (x) {
+    err.textContent = x.message || String(x);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 document.querySelectorAll('.logout').forEach((b) =>
   b.addEventListener('click', async () => { await sb.auth.signOut(); me = null; show('login'); })
 );
@@ -238,7 +319,7 @@ async function renderUsers(root) {
   const affs = [...new Set(data.map((p) => p.affiliation).filter(Boolean))];
   root.append(h('section', { class: 'card' },
     h('h2', {}, '사용자 권한'),
-    h('p', { class: 'muted' }, '새 사용자는 Supabase 대시보드 > Authentication > Users 에서 만든 뒤 여기서 이름·소속을 적고 역할을 지정합니다. 역할은 고르는 즉시 바뀌고, 이름·소속은 "저장"을 눌러야 바뀝니다. 본인 역할은 바꿀 수 없습니다.'),
+    h('p', { class: 'muted' }, '새 사용자는 Supabase 대시보드 > Authentication > Users > Invite user 로 초대하면, 받은 사람이 메일의 링크에서 이름·소속·비밀번호를 정합니다. 그 뒤 여기서 역할을 지정합니다. 역할은 고르는 즉시 바뀌고, 이름·소속은 "저장"을 눌러야 바뀝니다. 본인 역할은 바꿀 수 없습니다.'),
     h('datalist', { id: 'user-aff' }, affs.map((a) => h('option', { value: a }))),
     h('div', { class: 'table-wrap' }, h('table', {},
       h('tr', {}, ['이름', '소속', '이메일', '역할', '가입일', ''].map((t) => h('th', {}, t))), rows))));
@@ -250,5 +331,9 @@ setupLookup({ h, won, sb, fail, toast, can, logAccess });
 setupLogs({ h, sb, fail });
 setupCount({ h, won, sb, toast, fail, can });
 setupSms({ h, sb, toast, fail });
-sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT') show('login'); });
+sb.auth.onAuthStateChange((event, session) => {
+  if (event === 'SIGNED_OUT') show('login');
+  // 재설정 링크로 들어온 것을 주소로 알아채지 못한 경우에도 설정 화면을 연다
+  if (event === 'PASSWORD_RECOVERY' && session) { window.__authLink = { type: 'recovery' }; showSetPassword(session, 'recovery').catch(fail); }
+});
 boot().catch(fail);
