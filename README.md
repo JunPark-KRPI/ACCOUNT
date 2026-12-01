@@ -53,5 +53,6 @@
 ## 개발
 
 ```bash
-npm test   # 2026-11-29 보고서 숫자 재현 테스트
+npm test                        # 2026-11-29 보고서 숫자 재현 테스트
+node tools/build-preview.mjs    # 가짜 데이터 미리보기 preview/preview.html 생성
 ```

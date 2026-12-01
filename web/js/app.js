@@ -46,7 +46,11 @@ async function boot() {
   const { data: { session } } = await sb.auth.getSession();
   if (!session) return show('login');
   const { data, error } = await sb.from('profiles').select('id,email,role').eq('id', session.user.id).single();
-  if (error) return fail(error);
+  if (error) {
+    show('login');
+    $('#login-error').textContent = '로그인은 됐지만 사용자 정보(profiles)를 읽지 못했습니다. supabase/schema.sql 을 실행했는지 확인하세요. (' + error.message + ')';
+    return;
+  }
   me = data;
   if (me.role === 'pending') return show('pending');
   show('app');
@@ -62,8 +66,14 @@ $('#login-form').addEventListener('submit', async (e) => {
   const f = new FormData(e.target);
   $('#login-error').textContent = '';
   const { error } = await sb.auth.signInWithPassword({ email: f.get('email'), password: f.get('password') });
-  if (error) $('#login-error').textContent = '이메일 또는 비밀번호가 맞지 않습니다.';
-  else boot();
+  if (error) {
+    const m = error.message || String(error);
+    $('#login-error').textContent =
+      /invalid login credentials/i.test(m) ? '이메일 또는 비밀번호가 맞지 않습니다.' :
+      /email not confirmed/i.test(m) ? '이메일 인증이 안 된 계정입니다. Supabase > Authentication > Users 에서 계정을 지우고 Auto Confirm User 를 체크해 다시 만드세요.' :
+      /fetch|network/i.test(m) ? 'Supabase 서버에 접속하지 못했습니다. web/js/config.js 의 주소를 확인하세요. (' + m + ')' :
+      '로그인 실패: ' + m;
+  } else boot();
 });
 document.querySelectorAll('.logout').forEach((b) =>
   b.addEventListener('click', async () => { await sb.auth.signOut(); me = null; show('login'); })
