@@ -1725,7 +1725,7 @@ const KINDS = {
   old: { key: 'sms_template', label: '미기재 안내', desc: '헌금번호가 있는데 입금할 때 번호를 적지 않은 분', def: DEFAULT_SMS_TEMPLATE },
   new: { key: 'sms_template_new', label: '신규 안내', desc: '헌금번호가 없던 분에게 새 번호를 알려 줄 때', def: DEFAULT_SMS_TEMPLATE_NEW },
 };
-const TITLES = ['성도님', '형제님', '자매님', '집사님', '권사님', '장로님', '청년', '학생'];
+const TITLES = ['성도님', '형제님', '자매님', '집사님', '목사님', '전도사님'];
 const today = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
 
 async function renderSms(root) {
