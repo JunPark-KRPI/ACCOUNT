@@ -2091,7 +2091,12 @@ async function readSheetRows(file) {
 async function boot() {
   const { data: { session } } = await sb.auth.getSession();
   if (!session) return show('login');
-  const { data, error } = await sb.from('profiles').select('id,email,role,display_name,affiliation').eq('id', session.user.id).single();
+  let { data, error } = await sb.from('profiles').select('id,email,role,display_name,affiliation').eq('id', session.user.id).single();
+  if (error && /does not exist/i.test(error.message || '')) {
+    // schema.sql 최신본을 아직 실행하지 않은 DB: 로그인은 되게 하고 안내만 띄운다
+    ({ data, error } = await sb.from('profiles').select('id,email,role').eq('id', session.user.id).single());
+    if (!error) setTimeout(() => toast('Supabase 에 최신 schema.sql 을 아직 실행하지 않았습니다. 이름·소속, 기록 조회가 동작하지 않습니다.'), 500);
+  }
   if (error) {
     show('login');
     $('#login-error').textContent = '로그인은 됐지만 사용자 정보(profiles)를 읽지 못했습니다. supabase/schema.sql 을 실행했는지 확인하세요. (' + error.message + ')';
