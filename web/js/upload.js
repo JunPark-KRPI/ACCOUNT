@@ -229,6 +229,10 @@ function bankCard(categories, onSaved) {
           h('tr', {}, ['파일', '항목', '조회기간', '온라인', '금액', '창구(제외)'].map((t) => h('th', {}, t))),
           fileRows,
           h('tr', { class: 'sum' }, h('th', { colspan: '3' }, '합계'), h('td', { class: 'num' }, `${count}건`), h('td', { class: 'num' }, won(total)), h('td', {})))),
+        (() => {
+          const op = results.flatMap((r) => r.skipped?.outOfPeriod || []);
+          return op.length ? h('p', { class: 'error' }, `조회기간 밖이라 뺀 입금 ${op.length}건 ${won(op.reduce((a, b) => a + b.deposit, 0))} (날짜: ${[...new Set(op.map((x) => x.date))].join(', ')})`) : null;
+        })(),
         prior?.length ? h('p', { class: 'error' }, '이 주일에는 이미 온라인 내역이 저장돼 있습니다. 같은 내역을 다른 파일(온라인 집계 엑셀 등)로 올린 적이 있다면 이중으로 잡히니, 아래 "최근 업로드"에서 먼저 취소하세요. 같은 은행 파일을 다시 올리는 것은 자동으로 건너뜁니다.') : null,
         review.length ? h('div', {},
           h('h3', { style: 'margin:12px 0 4px;font-size:15px' }, `확인할 입금 ${review.length}건`),

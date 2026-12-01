@@ -191,7 +191,12 @@ export function parseAmount(v) {
 
 /** 엑셀 날짜/문자 → 'YYYY-MM-DD' */
 export function parseDate(v) {
-  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  if (v instanceof Date) {
+    // 엑셀 라이브러리는 날짜를 PC의 현지 시각(한국 = UTC+9) 자정으로 만든다.
+    // toISOString() 은 UTC 로 바꿔 하루 전 날짜가 되므로 현지 날짜를 그대로 읽는다 (초 단위 오차는 반올림).
+    const t = new Date(v.getTime() + 30000);
+    return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+  }
   if (typeof v === 'number') {
     if (v < 20000) return null; // 0 등 날짜가 아닌 숫자 (20000 = 1954년)
     // 엑셀 일련번호 (1900 날짜 체계)

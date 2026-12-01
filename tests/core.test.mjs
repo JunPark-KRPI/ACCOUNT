@@ -309,3 +309,10 @@ test('은행 거래내역: 창구·출금·캐시백 제외, 번호/이름 확�
   const r4 = bankToOfferings(p, { category: cat, weekDate: '2026-11-29', members: twins, pick: new Map([[amb.line, 55]]) });
   assert.equal(r4.rows.find((x) => x.donor_name === '라성도').offering_no, 55);
 });
+
+test('날짜: 한국 시각 자정 Date 도 하루 밀리지 않음', () => {
+  // 실제 PC(한국)에서 엑셀 라이브러리가 돌려주는 값과 같은 '현지 자정' Date
+  assert.equal(parseDate(new Date(2026, 10, 22)), '2026-11-22');
+  assert.equal(parseDate(new Date(2026, 10, 22, 23, 59, 50)), '2026-11-23'); // 반올림 오차
+  assert.equal(parseDate(46348), '2026-11-22');
+});
