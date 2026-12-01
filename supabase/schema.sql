@@ -346,6 +346,20 @@ create policy receipts_rw on storage.objects for all
   with check (bucket_id = 'receipts' and public.has_role('admin','clerk'));
 
 -- ---------------------------------------------------------------------
+-- 11-1. 테이블 사용 권한 (GRANT)
+--   최근 Supabase 프로젝트는 새 테이블에 기본 권한을 주지 않아
+--   "permission denied for table ..." 오류가 난다. 로그인한 사용자에게만 열고,
+--   어떤 줄을 보고 고칠 수 있는지는 위의 RLS 정책이 역할별로 막는다.
+--   로그인 안 한 사용자(anon)에게는 아무 테이블도 열지 않는다.
+-- ---------------------------------------------------------------------
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+grant execute on function public.my_role() to authenticated;
+grant execute on function public.has_role(variadic text[]) to authenticated;
+revoke all on all tables in schema public from anon;
+
+-- ---------------------------------------------------------------------
 -- 12. 첫 관리자 지정
 --   대시보드 > Authentication > Users 에서 본인 계정을 만든 뒤
 --   아래 이메일을 바꿔서 이 한 줄만 따로 실행하세요.
