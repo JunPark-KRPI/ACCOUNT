@@ -78,6 +78,7 @@ const { setupUpload, renderUpload } = ${upload};
 const { setupLookup, renderLookup } = ${iife('web/js/lookup.js', 'setupLookup, renderLookup')};
 const { setupCount, renderCount } = ${iife('web/js/count.js', 'setupCount, renderCount')};
 const { setupSms, renderSms } = ${iife('web/js/sms.js', 'setupSms, renderSms')};
+const { setupLogs, renderLogs } = ${iife('web/js/logs.js', 'setupLogs, renderLogs')};
 ${preview}
 ${app}
 }

@@ -3,7 +3,8 @@
 import { weeklyReport, buildingReport } from './core.js';
 
 let h, won, sb;
-export function setupReports(deps) { ({ h, won, sb } = deps); }
+let logAccess = () => {};
+export function setupReports(deps) { ({ h, won, sb } = deps); logAccess = deps.logAccess || logAccess; }
 
 const pct = (x) => (x == null ? '-' : (x * 100).toFixed(2) + '%');
 const num = (v) => h('td', { class: 'num' }, v);
@@ -98,6 +99,7 @@ export async function renderSettlement(root) {
   const out = h('div', { id: 'print-area' });
   const show = async (which) => {
     out.replaceChildren(h('p', { class: 'muted' }, '계산 중...'));
+    logAccess('정산', `${which === 'weekly' ? '주별헌금내역' : '건축헌금내역'} 출력 · ${sel.value}`);
     const node = which === 'weekly' ? weeklyTable(d, sel.value) : buildingTable(await building(d, sel.value));
     out.replaceChildren(node,
       h('div', { class: 'row no-print', style: 'margin-top:12px' },

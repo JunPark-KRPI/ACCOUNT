@@ -20,6 +20,8 @@ create table if not exists public.profiles (
   created_at  timestamptz not null default now()
 );
 
+alter table public.profiles add column if not exists affiliation text;  -- 소속 (사용자 권한 화면에서 관리자가 입력)
+
 -- 이전 버전의 '재정(finance)' 역할 정리: 승인 대기로 돌리고 허용 역할을 다시 정의
 update public.profiles set role = 'pending' where role not in ('admin','clerk','viewer','pending');
 alter table public.profiles drop constraint if exists profiles_role_check;
@@ -264,12 +266,55 @@ end $$;
 do $$
 declare t text;
 begin
-  foreach t in array array['offerings','members','categories','campaigns','pledges','yearly_totals','expenses','profiles'] loop
+  foreach t in array array['offerings','members','categories','campaigns','pledges','yearly_totals','expenses','profiles',
+                           'uploads','cash_counts','app_settings'] loop
     execute format('drop trigger if exists audit_%1$s on public.%1$s', t);
-    -- INSERT 는 업로드 시 대량 발생하므로 수정/삭제만 기록
+    execute format('drop trigger if exists audit_ins_%1$s on public.%1$s', t);
+    -- 수정/삭제는 모두 기록
     execute format('create trigger audit_%1$s after update or delete on public.%1$s
                     for each row execute function public.audit_trigger()', t);
+    -- 추가도 기록. 단 헌금 내역(offerings)과 금종 계수(cash_counts)는 한 번에 수백 줄이 들어가므로
+    -- 줄마다 남기지 않고, 누가 언제 올렸는지는 uploads(업로드 기록)와 아래 집계 기록으로 남긴다
+    if t not in ('offerings','cash_counts') then
+      execute format('create trigger audit_ins_%1$s after insert on public.%1$s
+                      for each row execute function public.audit_trigger()', t);
+    end if;
   end loop;
+end $$;
+
+-- 금종 계수 저장은 한 주를 통째로 지우고 다시 넣으므로, 저장 1번 = 기록 1줄로 남긴다
+create or replace function public.audit_cash_counts_stmt()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.audit_log (table_name, row_id, action, new_data)
+  select 'cash_counts', coalesce(min(week_date)::text, ''), 'INSERT',
+         jsonb_build_object('week_date', min(week_date), 'rows', count(*), 'amount', sum(denomination * qty))
+  from new_rows;
+  return null;
+end $$;
+drop trigger if exists audit_cash_counts_stmt on public.cash_counts;
+create trigger audit_cash_counts_stmt after insert on public.cash_counts
+  referencing new table as new_rows for each statement execute function public.audit_cash_counts_stmt();
+
+-- ---------------------------------------------------------------------
+-- 9-1. 조회 기록 (누가, 언제, 어떤 화면/내역을 봤는지)
+--   화면에서 log_access() 를 불러 남긴다. 기록은 추가만 되고 누구도 고치거나 지울 수 없다.
+-- ---------------------------------------------------------------------
+create table if not exists public.access_log (
+  id         bigserial primary key,
+  user_id    uuid not null,
+  screen     text not null,
+  detail     text,
+  viewed_at  timestamptz not null default now()
+);
+create index if not exists access_log_at_idx on public.access_log (viewed_at desc);
+
+create or replace function public.log_access(p_screen text, p_detail text default null)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null then return; end if;
+  insert into public.access_log (user_id, screen, detail)
+  values (auth.uid(), left(p_screen, 100), left(p_detail, 500));
 end $$;
 
 -- ---------------------------------------------------------------------
@@ -285,6 +330,7 @@ alter table public.pledges       enable row level security;
 alter table public.yearly_totals enable row level security;
 alter table public.expenses      enable row level security;
 alter table public.audit_log     enable row level security;
+alter table public.access_log    enable row level security;
 alter table public.cash_counts   enable row level security;
 alter table public.app_settings  enable row level security;
 
@@ -332,6 +378,7 @@ create policy settings_write on public.app_settings for all using (public.has_ro
 
 -- 이력: 관리자만 조회 (쓰기는 트리거만)
 create policy audit_read on public.audit_log for select using (public.has_role('admin'));
+create policy access_read on public.access_log for select using (public.has_role('admin'));
 
 -- ---------------------------------------------------------------------
 -- 11. 영수증 이미지 저장소 (비공개 버킷)
@@ -357,6 +404,10 @@ grant select, insert, update, delete on all tables in schema public to authentic
 grant usage, select on all sequences in schema public to authenticated;
 grant execute on function public.my_role() to authenticated;
 grant execute on function public.has_role(variadic text[]) to authenticated;
+grant execute on function public.log_access(text, text) to authenticated;
+revoke execute on function public.log_access(text, text) from anon, public;
+-- 기록 표는 화면에서 직접 쓰거나 지울 수 없다 (트리거와 log_access 만 쓴다)
+revoke insert, update, delete on public.audit_log, public.access_log from authenticated;
 revoke all on all tables in schema public from anon;
 
 -- ---------------------------------------------------------------------

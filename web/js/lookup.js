@@ -1,6 +1,6 @@
 // 헌금번호 조회: 이름 또는 번호로 찾고, 고르면 그 성도의 정보와 헌금내역을 보여 준다 (요구 8)
-let h, won, sb, fail, toast, can;
-export function setupLookup(deps) { ({ h, won, sb, fail, toast, can } = deps); }
+let h, won, sb, fail, toast, can, logAccess;
+export function setupLookup(deps) { ({ h, won, sb, fail, toast, can, logAccess } = deps); }
 
 const CH = { online: '온라인', cash: '현금' };
 
@@ -43,6 +43,7 @@ export async function renderLookup(root) {
 
   async function showDetail(m) {
     detail.replaceChildren(h('p', { class: 'muted' }, '헌금내역을 불러오는 중...'));
+    logAccess('헌금번호 조회', `${m.offering_no ?? '번호 없음'}번 ${m.name} 헌금내역`);
     if (m.offering_no == null) return detail.replaceChildren(h('p', { class: 'muted' }, '헌금번호가 없어 내역을 찾을 수 없습니다.'));
     const year = new Date().getFullYear();
     const { data: rows, error: e } = await sb.from('offerings')

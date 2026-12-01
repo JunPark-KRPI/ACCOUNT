@@ -5,6 +5,7 @@ import { setupUpload, renderUpload } from './upload.js';
 import { setupLookup, renderLookup } from './lookup.js';
 import { setupCount, renderCount } from './count.js';
 import { setupSms, renderSms } from './sms.js';
+import { setupLogs, renderLogs } from './logs.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const $ = (s) => document.querySelector(s);
@@ -37,6 +38,8 @@ function fail(error) {
 }
 const won = (n) => (n == null ? '-' : (n < 0 ? '-₩' : '₩') + Math.abs(Number(n)).toLocaleString('ko-KR'));
 const can = (...roles) => roles.includes(me?.role);
+/** 조회 기록 남기기 (관리자의 '기록 조회'에서 봄). 실패해도 화면은 계속 쓴다 */
+const logAccess = (screen, detail = null) => sb.rpc('log_access', { p_screen: screen, p_detail: detail }).then(() => {}, () => {});
 
 async function firstSheet(file) {
   // SheetJS 공식 CDN (npm 의 0.18.x 는 보안 패치가 없어 사용하지 않음)
@@ -54,7 +57,7 @@ async function readSheetRows(file) {
 async function boot() {
   const { data: { session } } = await sb.auth.getSession();
   if (!session) return show('login');
-  const { data, error } = await sb.from('profiles').select('id,email,role').eq('id', session.user.id).single();
+  const { data, error } = await sb.from('profiles').select('id,email,role,display_name,affiliation').eq('id', session.user.id).single();
   if (error) {
     show('login');
     $('#login-error').textContent = '로그인은 됐지만 사용자 정보(profiles)를 읽지 못했습니다. supabase/schema.sql 을 실행했는지 확인하세요. (' + error.message + ')';
@@ -98,10 +101,11 @@ const TABS = [
   { key: 'sms', label: '안내문자', roles: ['admin', 'clerk'], render: renderSms },
   { key: 'categories', label: '헌금 항목', roles: ['admin', 'clerk'], render: renderCategories },
   { key: 'users', label: '사용자 권한', roles: ['admin'], render: renderUsers },
+  { key: 'logs', label: '기록 조회', roles: ['admin'], render: renderLogs },
 ];
 
 function renderTabs() {
-  $('#me-label').textContent = `${me.email} (${ROLE_LABEL[me.role]})`;
+  $('#me-label').textContent = `${me.display_name || me.email} (${ROLE_LABEL[me.role]})`;
   const tabs = TABS.filter((t) => can(...t.roles));
   const nav = $('#tabs');
   nav.replaceChildren(...tabs.map((t) => h('button', { 'data-key': t.key, onclick: () => open(t) }, t.label)));
@@ -111,11 +115,9 @@ function renderTabs() {
 function open(tab) {
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.key === tab.key));
   $('#content').replaceChildren();
+  logAccess(tab.label);
   tab.render($('#content')).catch(fail);
 }
-
-// ---------- 헌금번호 업로드 + 성도 검색 (요구 7, 8) ----------
-
 
 // ---------- 헌금 항목 관리 ----------
 async function renderCategories(root) {
@@ -154,24 +156,36 @@ async function renderUsers(root) {
   const { data, error } = await sb.from('profiles').select('*').order('created_at');
   if (error) throw error;
   const rows = data.map((p) => {
+    const name = h('input', { value: p.display_name || '', placeholder: '이름' });
+    const aff = h('input', { value: p.affiliation || '', placeholder: '소속', list: 'user-aff' });
     const sel = h('select', { disabled: p.id === me.id }, Object.entries(ROLE_LABEL).map(([v, l]) => h('option', { value: v }, l)));
     sel.value = p.role;
     sel.addEventListener('change', async () => {
       const { error } = await sb.from('profiles').update({ role: sel.value }).eq('id', p.id);
-      error ? fail(error) : toast(`${p.email}: ${ROLE_LABEL[sel.value]}`);
+      error ? fail(error) : toast(`${name.value || p.email}: ${ROLE_LABEL[sel.value]}`);
     });
-    return h('tr', {}, h('td', {}, p.email), h('td', {}, sel), h('td', {}, new Date(p.created_at).toLocaleDateString('ko-KR')));
+    const save = h('button', { class: 'small', onclick: async () => {
+      const { error } = await sb.from('profiles').update({ display_name: name.value.trim() || null, affiliation: aff.value.trim() || null }).eq('id', p.id);
+      if (error) return fail(error);
+      toast('저장했습니다');
+      if (p.id === me.id) { me.display_name = name.value.trim() || null; $('#me-label').textContent = `${me.display_name || me.email} (${ROLE_LABEL[me.role]})`; }
+    } }, '저장');
+    return h('tr', {}, h('td', {}, name), h('td', {}, aff), h('td', {}, p.email), h('td', {}, sel),
+      h('td', { style: 'white-space:nowrap' }, new Date(p.created_at).toLocaleDateString('ko-KR')), h('td', {}, save));
   });
+  const affs = [...new Set(data.map((p) => p.affiliation).filter(Boolean))];
   root.append(h('section', { class: 'card' },
     h('h2', {}, '사용자 권한'),
-    h('p', { class: 'muted' }, '새 사용자는 Supabase 대시보드 > Authentication > Users 에서 초대(Invite)한 뒤 여기서 역할을 지정합니다. 본인 역할은 바꿀 수 없습니다.'),
+    h('p', { class: 'muted' }, '새 사용자는 Supabase 대시보드 > Authentication > Users 에서 만든 뒤 여기서 이름·소속을 적고 역할을 지정합니다. 역할은 고르는 즉시 바뀌고, 이름·소속은 "저장"을 눌러야 바뀝니다. 본인 역할은 바꿀 수 없습니다.'),
+    h('datalist', { id: 'user-aff' }, affs.map((a) => h('option', { value: a }))),
     h('div', { class: 'table-wrap' }, h('table', {},
-      h('tr', {}, h('th', {}, '이메일'), h('th', {}, '역할'), h('th', {}, '가입일')), rows))));
+      h('tr', {}, ['이름', '소속', '이메일', '역할', '가입일', ''].map((t) => h('th', {}, t))), rows))));
 }
 
-setupReports({ h, won, sb });
+setupReports({ h, won, sb, logAccess });
 setupUpload({ h, won, sb, toast, fail, readSheetRows });
-setupLookup({ h, won, sb, fail, toast, can });
+setupLookup({ h, won, sb, fail, toast, can, logAccess });
+setupLogs({ h, sb, fail });
 setupCount({ h, won, sb, toast, fail, can });
 setupSms({ h, sb, toast, fail });
 sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT') show('login'); });

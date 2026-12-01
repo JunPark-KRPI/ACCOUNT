@@ -3,9 +3,9 @@
 const DEMO = window.__DEMO__;
 const db = {
   profiles: [
-    { id: 'u1', email: 'demo@church.kr', role: 'admin', created_at: '2026-12-01T00:00:00Z' },
-    { id: 'u2', email: 'clerk@church.kr', role: 'clerk', created_at: '2026-12-01T00:00:00Z' },
-    { id: 'u3', email: 'new@church.kr', role: 'pending', created_at: '2026-12-01T00:00:00Z' },
+    { id: 'u1', email: 'demo@church.kr', role: 'admin', display_name: '관리자(예시)', affiliation: '재정부', created_at: '2026-12-01T00:00:00Z' },
+    { id: 'u2', email: 'clerk@church.kr', role: 'clerk', display_name: '집계부(예시)', affiliation: '집계부', created_at: '2026-12-01T00:00:00Z' },
+    { id: 'u3', email: 'new@church.kr', role: 'pending', display_name: null, affiliation: null, created_at: '2026-12-01T00:00:00Z' },
   ],
   categories: DEMO.categories.map((c) => ({ ...c, active: true })),
   members: [
@@ -20,7 +20,22 @@ const db = {
   campaigns: DEMO.campaigns.map((c) => ({ ...c })),
   cash_counts: [],
   app_settings: [],
+  access_log: [
+    { id: 1, user_id: 'u2', screen: '헌금번호 조회', detail: '23번 홍길동 헌금내역', viewed_at: '2026-11-30T01:12:00Z' },
+    { id: 2, user_id: 'u2', screen: '정산', detail: '주별헌금내역 출력 · 2026-11-29', viewed_at: '2026-11-30T01:10:00Z' },
+  ],
+  audit_log: [
+    { id: 1, table_name: 'members', row_id: '1', action: 'UPDATE', old_data: { offering_no: 23, name: '홍길동', zone: '14' }, new_data: { offering_no: 23, name: '홍길동', zone: '15' }, changed_by: 'u2', changed_at: '2026-11-30T01:20:00Z' },
+    { id: 2, table_name: 'uploads', row_id: '9', action: 'INSERT', old_data: null, new_data: { file_name: '은행 7개: 건축 (19), 십일조 (3) ...', period_start: '2026-11-22', period_end: '2026-11-28', row_count: 153 }, changed_by: 'u2', changed_at: '2026-11-30T01:05:00Z' },
+  ],
 };
+let auditSeq = 100;
+const AUDITED = new Set(['members', 'categories', 'campaigns', 'pledges', 'yearly_totals', 'expenses', 'profiles', 'uploads', 'app_settings', 'offerings']);
+function audit(table, action, oldRow, newRow) {
+  if (!AUDITED.has(table) || (table === 'offerings' && action === 'INSERT')) return;
+  db.audit_log.push({ id: ++auditSeq, table_name: table, row_id: String((newRow || oldRow)?.id ?? ''), action,
+    old_data: oldRow ? { ...oldRow } : null, new_data: newRow ? { ...newRow } : null, changed_by: 'u1', changed_at: new Date().toISOString() });
+}
 {
   // 11/29 현금 금액을 금종으로 나눈 예시 계수 (큰 돈부터 채움)
   const D = [50000, 10000, 5000, 1000, 500, 100, 50, 10];
@@ -74,6 +89,8 @@ function mockClient() {
     select() { this.ret = true; return this; }
     eq(c, v) { this.f.push((r) => r[c] === v); return this; }
     in(c, vs) { this.f.push((r) => vs.includes(r[c])); return this; }
+    gte(c, v) { this.f.push((r) => r[c] >= v); return this; }
+    lt(c, v) { this.f.push((r) => r[c] < v); return this; }
     is(c, v) { this.f.push((r) => (r[c] ?? null) === v); return this; }
     ilike(c, p) { const s = p.replace(/%/g, ''); this.f.push((r) => String(r[c] ?? '').includes(s)); return this; }
     order(c, o) { this.ord = c; this.desc = o && o.ascending === false; return this; }
@@ -90,11 +107,12 @@ function mockClient() {
       if (this.t === 'offering_week_sums') db.offering_week_sums = weekSums();
       const T = (db[this.t] ||= []);
       const match = (r) => this.f.every((f) => f(r));
-      if (this.op === 'update') { T.filter(match).forEach((r) => Object.assign(r, this.p)); return { data: null, error: null }; }
-      if (this.op === 'delete') { db[this.t] = T.filter((r) => !match(r)); return { data: null, error: null }; }
+      if (this.op === 'update') { T.filter(match).forEach((r) => { const old = { ...r }; Object.assign(r, this.p); audit(this.t, 'UPDATE', old, r); }); return { data: null, error: null }; }
+      if (this.op === 'delete') { T.filter(match).forEach((r) => audit(this.t, 'DELETE', r, null)); db[this.t] = T.filter((r) => !match(r)); return { data: null, error: null }; }
       if (this.op === 'insert') {
         const added = [].concat(this.p).map((r) => ({ id: ++seq, uploaded_at: new Date().toISOString(), ...r }));
         T.push(...added);
+        added.forEach((r) => audit(this.t, 'INSERT', null, r));
         return this.out(added);
       }
       if (this.op === 'upsert') {
@@ -116,6 +134,10 @@ function mockClient() {
   }
   return {
     from: (t) => new Q(t),
+    rpc: (fn, args) => {
+      if (fn === 'log_access') db.access_log.push({ id: ++seq, user_id: 'u1', screen: args.p_screen, detail: args.p_detail, viewed_at: new Date().toISOString() });
+      return Promise.resolve({ data: null, error: null });
+    },
     auth: {
       getSession: async () => ({ data: { session } }),
       signInWithPassword: async () => { session = { user: { id: 'u1', email: 'demo@church.kr' } }; return { error: null }; },
