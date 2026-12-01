@@ -56,16 +56,8 @@ function audit(table, action, oldRow, newRow) {
   const prev = DEMO.weekRows.map((r) => ({ ...r, week_date: prevWeek, amount: Math.round((r.amount * 0.9) / 100) * 100 }));
   const all = [...prev, ...DEMO.weekRows];
   all.forEach((r, i) => db.offerings.push({ id: i + 1, tx_date: r.week_date, offering_no: r.member_id, ...r }));
-  // 2026 이월 합계에서 지난주 몫을 빼서 11/29 누계가 사진과 같게 유지
-  const prevSum = (catId, ch) => prev.filter((r) => (catId == null || r.category_id === catId) && r.channel === ch).reduce((a, r) => a + r.amount, 0);
-  for (const y of DEMO.yearlyTotals) {
-    const t = { ...y };
-    if (t.year === 2026) {
-      const on = prevSum(t.category_id, 'online'), ca = prevSum(t.category_id, 'cash');
-      t.online_amount -= on; t.cash_amount -= ca; t.total_amount -= on + ca;
-    }
-    db.yearly_totals.push(t);
-  }
+  // 기초값은 11/29 주까지 포함(through_date)하므로 11/22·11/29 상세 행은 연도 합계에 다시 더해지지 않는다
+  for (const y of DEMO.yearlyTotals) db.yearly_totals.push({ ...y });
 }
 let seq = 1000;
 

@@ -63,17 +63,20 @@ export function weeklyReport(categories, offerings, weekDate) {
 }
 
 /**
- * 연도별 합계 = (이월 합계 yearly_totals) + (해당 연도 상세 헌금, asOf 이하)
+ * 연도별 합계 = (기초값 yearly_totals) + (해당 연도 상세 헌금, asOf 이하, 기초값의 through_date 이후)
  * categoryId 가 null 이면 전체 헌금
  */
 export function yearTotal({ offerings, yearlyTotals, categoryId, year, asOf }) {
   const carry = yearlyTotals.find(
     (y) => (y.category_id ?? null) === (categoryId ?? null) && y.year === year
   );
+  // 기초값(through_date 까지의 합계)이 있으면 그 날짜 이후에 올린 내역만 더한다 → 같은 기간을 다시 올려도 이중으로 잡히지 않음
+  const after = carry?.through_date ?? null;
   const rows = offerings.filter(
     (o) =>
       yearOf(o.week_date) === year &&
       o.week_date <= asOf &&
+      (after == null || o.week_date > after) &&
       (categoryId == null || o.category_id === categoryId)
   );
   const dOnline = sum(rows.filter((o) => o.channel === 'online').map((o) => o.amount));

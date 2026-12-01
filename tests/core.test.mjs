@@ -316,3 +316,17 @@ test('날짜: 한국 시각 자정 Date 도 하루 밀리지 않음', () => {
   assert.equal(parseDate(new Date(2026, 10, 22, 23, 59, 50)), '2026-11-23'); // 반올림 오차
   assert.equal(parseDate(46348), '2026-11-22');
 });
+
+test('기초값(through_date) 이전 주를 다시 올려도 연도 합계가 이중으로 잡히지 않음', async () => {
+  const { buildingReport } = await import('../web/js/core.js');
+  const { categories: cats, cid: id, yearlyTotals: yt, campaigns: cp, weekRows: wr } = await import('./fixture-1129.mjs');
+  const earlier = wr.map((r) => ({ ...r, week_date: '2026-11-22' }));           // 기초값에 이미 들어 있는 주
+  const later = [{ week_date: '2026-12-06', category_id: id('building'), channel: 'online', amount: 1_000_000, member_id: 1 }];
+  const base = { yearlyTotals: yt, campaigns: cp, buildingId: id('building'), retreatId: id('retreat') };
+  const r1 = buildingReport({ ...base, offerings: [...earlier, ...wr], weekDate: '2026-11-29' });
+  assert.equal(r1.building.cumulative.total, 3_063_915_541);
+  assert.equal((r1.building.progress * 100).toFixed(2), '79.96');
+  const r2 = buildingReport({ ...base, offerings: [...earlier, ...wr, ...later], weekDate: '2026-12-06' });
+  assert.equal(r2.building.cumulative.total, 3_063_915_541 + 1_000_000);
+  assert.equal(r2.building.week.total, 1_000_000);
+});

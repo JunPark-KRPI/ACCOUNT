@@ -195,6 +195,9 @@ create table if not exists public.yearly_totals (
   total_amount  bigint not null,
   unique nulls not distinct (category_id, year)
 );
+-- 기초값: 이 날짜(집계 주일)까지의 합계. 이 날짜 이전 주의 상세 내역은 연도 합계에 다시 더하지 않는다(이중 계산 방지)
+alter table public.yearly_totals add column if not exists through_date date;
+alter table public.yearly_totals add column if not exists note text;
 
 -- ---------------------------------------------------------------------
 -- 8. 지출 + 영수증 (4단계에서 화면 구현, 테이블은 미리 생성)
@@ -420,6 +423,32 @@ revoke all on all tables in schema public from anon;
 -- 비어 있을 때만 채운다 (나중에 바꾼 값은 다시 실행해도 덮어쓰지 않음)
 update public.campaigns set pledge_amount = 3831700000
 where pledge_amount is null and category_id = (select id from public.categories where code = 'building');
+
+-- 과거 연도 합계 기초값: 2026-11-29 건축헌금내역 보고서(사진) 숫자. 2023년 건축은 그 이전 누계 포함.
+--   2026년은 11/29 주까지 포함한다. 11/29 이전 주의 상세 내역을 올려도 연도 합계에는 더해지지 않고,
+--   12/6 주부터 올리는 내역만 더해진다. 나중에 전체 데이터를 올려 기초값을 없애려면:
+--     delete from public.yearly_totals where note = '2026-11-29 보고서 기초값';
+insert into public.yearly_totals (category_id, year, online_amount, cash_amount, total_amount, through_date, note)
+select c.id, v.year, v.online, v.cash, v.total, v.through::date, '2026-11-29 보고서 기초값'
+from (values
+  ('building', 2023, 1279835230::bigint, 230080700::bigint, 1509915930::bigint, '2023-12-31'),
+  ('building', 2024,  553433794,  126744750,  680178544, '2024-12-31'),
+  ('building', 2025,  457154939,   80433300,  537588239, '2025-12-31'),
+  ('building', 2026,  264136528,   72096300,  336232828, '2026-11-29'),
+  ('retreat',  2024,       null,       null,   63108412, '2024-12-31'),
+  ('retreat',  2025,       null,       null,   60500000, '2025-12-31'),
+  ('retreat',  2026,   18305966,   13850000,   32155966, '2026-11-29')
+) as v(code, year, online, cash, total, through)
+join public.categories c on c.code = v.code
+on conflict (category_id, year) do nothing;
+
+insert into public.yearly_totals (category_id, year, online_amount, cash_amount, total_amount, through_date, note)
+values
+  (null, 2023,  527190324,  228442580,  755632904, '2023-12-31', '2026-11-29 보고서 기초값'),
+  (null, 2024, 1137311037,  462963190, 1600274227, '2024-12-31', '2026-11-29 보고서 기초값'),
+  (null, 2025, 1058341206,  392226680, 1450567886, '2025-12-31', '2026-11-29 보고서 기초값'),
+  (null, 2026,  839499555,  367014810, 1206514365, '2026-11-29', '2026-11-29 보고서 기초값')
+on conflict (category_id, year) do nothing;
 
 -- ---------------------------------------------------------------------
 -- 12. 첫 관리자 지정

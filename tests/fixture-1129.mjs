@@ -47,19 +47,21 @@ export const weekRows = [
   ...split('retreat', 'cash', 330_000, ids(26, 31)),
 ];
 
-// 과거 합계(프로그램 도입 전). 2026년은 11/29 이전 주들의 합계.
+// 기초값: 2026-11-29 건축헌금내역 사진의 연도별 합계. 2026년은 11/29 주까지 포함(through_date)하므로
+// 11/29 이전 주의 상세 내역을 올려도 연도 합계에는 더해지지 않는다.
+const T26 = '2026-11-29';
 export const yearlyTotals = [
-  { category_id: cid('building'), year: 2023, online_amount: 1_279_835_230, cash_amount: 230_080_700, total_amount: 1_509_915_930 },
-  { category_id: cid('building'), year: 2024, online_amount: 553_433_794, cash_amount: 126_744_750, total_amount: 680_178_544 },
-  { category_id: cid('building'), year: 2025, online_amount: 457_154_939, cash_amount: 80_433_300, total_amount: 537_588_239 },
-  { category_id: cid('building'), year: 2026, online_amount: 264_136_528 - 2_690_000, cash_amount: 72_096_300 - 1_900_000, total_amount: 336_232_828 - 4_590_000 },
-  { category_id: null, year: 2023, online_amount: 527_190_324, cash_amount: 228_442_580, total_amount: 755_632_904 },
-  { category_id: null, year: 2024, online_amount: 1_137_311_037, cash_amount: 462_963_190, total_amount: 1_600_274_227 },
-  { category_id: null, year: 2025, online_amount: 1_058_341_206, cash_amount: 392_226_680, total_amount: 1_450_567_886 },
-  { category_id: null, year: 2026, online_amount: 839_499_555 - 20_815_000, cash_amount: 367_014_810 - 8_811_700, total_amount: 1_206_514_365 - 29_626_700 },
-  { category_id: cid('retreat'), year: 2024, online_amount: null, cash_amount: null, total_amount: 63_108_412 },
-  { category_id: cid('retreat'), year: 2025, online_amount: null, cash_amount: null, total_amount: 60_500_000 },
-  { category_id: cid('retreat'), year: 2026, online_amount: 18_305_966 - 270_000, cash_amount: 13_850_000 - 330_000, total_amount: 32_155_966 - 600_000 },
+  { category_id: cid('building'), year: 2023, online_amount: 1_279_835_230, cash_amount: 230_080_700, total_amount: 1_509_915_930, through_date: '2023-12-31' },
+  { category_id: cid('building'), year: 2024, online_amount: 553_433_794, cash_amount: 126_744_750, total_amount: 680_178_544, through_date: '2024-12-31' },
+  { category_id: cid('building'), year: 2025, online_amount: 457_154_939, cash_amount: 80_433_300, total_amount: 537_588_239, through_date: '2025-12-31' },
+  { category_id: cid('building'), year: 2026, online_amount: 264_136_528, cash_amount: 72_096_300, total_amount: 336_232_828, through_date: T26 },
+  { category_id: null, year: 2023, online_amount: 527_190_324, cash_amount: 228_442_580, total_amount: 755_632_904, through_date: '2023-12-31' },
+  { category_id: null, year: 2024, online_amount: 1_137_311_037, cash_amount: 462_963_190, total_amount: 1_600_274_227, through_date: '2024-12-31' },
+  { category_id: null, year: 2025, online_amount: 1_058_341_206, cash_amount: 392_226_680, total_amount: 1_450_567_886, through_date: '2025-12-31' },
+  { category_id: null, year: 2026, online_amount: 839_499_555, cash_amount: 367_014_810, total_amount: 1_206_514_365, through_date: T26 },
+  { category_id: cid('retreat'), year: 2024, online_amount: null, cash_amount: null, total_amount: 63_108_412, through_date: '2024-12-31' },
+  { category_id: cid('retreat'), year: 2025, online_amount: null, cash_amount: null, total_amount: 60_500_000, through_date: '2025-12-31' },
+  { category_id: cid('retreat'), year: 2026, online_amount: 18_305_966, cash_amount: 13_850_000, total_amount: 32_155_966, through_date: T26 },
 ];
 export const campaigns = [
   { category_id: cid('building'), pledge_amount: 3_831_700_000, start_year: 2023 },
