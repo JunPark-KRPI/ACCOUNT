@@ -1,0 +1,291 @@
+-- =====================================================================
+-- 교회 헌금 회계 프로그램 - Supabase(PostgreSQL) 스키마
+-- Supabase 대시보드 > SQL Editor 에 통째로 붙여넣고 실행하세요.
+-- 여러 번 실행해도 안전하도록 IF NOT EXISTS / OR REPLACE 를 사용합니다.
+-- =====================================================================
+
+-- ---------------------------------------------------------------------
+-- 1. 사용자 역할
+--   admin   : 사용자·권한 관리, 모든 기능
+--   clerk   : 헌금 업로드·수정 (집계부)
+--   viewer  : 헌금내역 조회만
+--   finance : 지출내역 입력·조회
+--   pending : 가입 직후 기본값. 관리자가 역할을 줄 때까지 아무것도 못 봄
+-- ---------------------------------------------------------------------
+create table if not exists public.profiles (
+  id          uuid primary key references auth.users(id) on delete cascade,
+  email       text not null,
+  display_name text,
+  role        text not null default 'pending'
+              check (role in ('admin','clerk','viewer','finance','pending')),
+  created_at  timestamptz not null default now()
+);
+
+-- 새 계정이 생기면 자동으로 profiles 행을 만든다 (역할은 pending)
+create or replace function public.handle_new_user()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.profiles (id, email) values (new.id, new.email)
+  on conflict (id) do nothing;
+  return new;
+end $$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+-- 현재 로그인한 사용자의 역할 (RLS 정책에서 사용)
+create or replace function public.my_role()
+returns text language sql stable security definer set search_path = public as $$
+  select coalesce((select role from public.profiles where id = auth.uid()), 'pending');
+$$;
+
+create or replace function public.has_role(variadic roles text[])
+returns boolean language sql stable security definer set search_path = public as $$
+  select public.my_role() = any(roles);
+$$;
+
+-- ---------------------------------------------------------------------
+-- 2. 헌금 항목 (관리 화면에서 이름 변경 가능)
+--   grp: general(일반재정) / other(그 외)
+--   campaign: 목표·작정 관리 대상(건축, 수양관)이면 키를 넣는다
+-- ---------------------------------------------------------------------
+create table if not exists public.categories (
+  id          serial primary key,
+  code        text unique not null,
+  name        text not null,
+  grp         text not null check (grp in ('general','other')),
+  sort_order  int  not null default 0,
+  aliases     text[] not null default '{}',  -- 업로드 파일의 다른 표기 (예: '집회헌금')
+  active      boolean not null default true
+);
+
+insert into public.categories (code, name, grp, sort_order, aliases) values
+  ('tithe',        '십일조',               'general', 10, '{}'),
+  ('thanks',       '감사헌금',             'general', 20, '{}'),
+  ('revival',      '전도집회헌금',         'general', 30, '{집회헌금}'),
+  ('etc',          '기타헌금(서적부)',     'general', 40, '{기타헌금}'),
+  ('mission',      '선교회비(총회)',       'other',   50, '{선교헌금(총회),선교헌금}'),
+  ('partner',      '후원교회(광주수완)',   'other',   60, '{해외선교헌금(후원교회),해외선교헌금,후원교회}'),
+  ('school',       '교회학교 후원회비',    'other',   70, '{교회학교후원,교회학교후원회비}'),
+  ('sunday',       '주일헌금',             'other',   80, '{}'),
+  ('building',     '건축헌금',             'other',   90, '{}'),
+  ('retreat',      '수양관건축헌금',       'other',  100, '{수양관 건축헌금,수양관}')
+on conflict (code) do nothing;
+
+-- ---------------------------------------------------------------------
+-- 3. 성도 / 헌금번호
+-- ---------------------------------------------------------------------
+create table if not exists public.members (
+  id          serial primary key,
+  offering_no int unique,                  -- 헌금번호 (없을 수 있음)
+  name        text not null,
+  gender      text check (gender in ('M','F')),   -- 안내문자 호칭(형제님/자매님)
+  phone       text,
+  note        text,
+  updated_at  timestamptz not null default now()
+);
+create index if not exists members_name_idx on public.members (name);
+
+-- ---------------------------------------------------------------------
+-- 4. 업로드 묶음 (파일 1개 = 1행)
+-- ---------------------------------------------------------------------
+create table if not exists public.uploads (
+  id           serial primary key,
+  kind         text not null check (kind in ('online','cash','members','expense')),
+  file_name    text,
+  period_start date,
+  period_end   date,
+  row_count    int,
+  skipped_out_of_period int default 0,
+  skipped_duplicate     int default 0,
+  uploaded_by  uuid references auth.users(id) default auth.uid(),
+  uploaded_at  timestamptz not null default now()
+);
+
+-- ---------------------------------------------------------------------
+-- 5. 헌금 내역 (성도 1명 × 항목 1개 = 1행)
+--   week_date : 집계 기준 주일 (보고서의 '일자')
+--   tx_date   : 실제 입금/수납 일자
+--   dedupe_key: 같은 거래가 다음 주 파일에 또 들어와도 중복 저장되지 않게 하는 키
+-- ---------------------------------------------------------------------
+create table if not exists public.offerings (
+  id           bigserial primary key,
+  week_date    date not null,
+  tx_date      date,
+  channel      text not null check (channel in ('online','cash')),
+  category_id  int  not null references public.categories(id),
+  member_id    int  references public.members(id),
+  offering_no  int,
+  donor_name   text,                -- 파일에 적힌 이름 그대로
+  number_written boolean not null default true, -- 입금자가 헌금번호를 적었는지 (안내문자 대상)
+  amount       bigint not null check (amount >= 0),
+  memo         text,
+  upload_id    int references public.uploads(id) on delete set null,
+  dedupe_key   text unique,
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now()
+);
+create index if not exists offerings_week_idx on public.offerings (week_date);
+create index if not exists offerings_member_idx on public.offerings (member_id);
+
+-- ---------------------------------------------------------------------
+-- 6. 건축/수양관 목표·작정
+-- ---------------------------------------------------------------------
+create table if not exists public.campaigns (
+  category_id  int primary key references public.categories(id),
+  goal_amount  bigint,   -- 교회 전체 목표금액
+  pledge_amount bigint,  -- 작정 총액 (보고서 '작정액')
+  start_year   int
+);
+
+-- 성도별 작정 (선택 사항)
+create table if not exists public.pledges (
+  id          serial primary key,
+  category_id int not null references public.categories(id),
+  member_id   int not null references public.members(id),
+  amount      bigint not null,
+  unique (category_id, member_id)
+);
+
+-- ---------------------------------------------------------------------
+-- 7. 과거 연도 이월 합계 (프로그램 도입 전 데이터)
+--   건축헌금 2023년처럼 상세 내역 없이 합계만 있는 연도를 입력
+--   category_id 가 null 이면 '전체 헌금' 합계
+-- ---------------------------------------------------------------------
+create table if not exists public.yearly_totals (
+  id           serial primary key,
+  category_id  int references public.categories(id),
+  year         int not null,
+  online_amount bigint,   -- 은행입금 (모르면 null)
+  cash_amount   bigint,   -- 직접입금 (모르면 null)
+  total_amount  bigint not null,
+  unique nulls not distinct (category_id, year)
+);
+
+-- ---------------------------------------------------------------------
+-- 8. 지출 + 영수증 (4단계에서 화면 구현, 테이블은 미리 생성)
+-- ---------------------------------------------------------------------
+create table if not exists public.expenses (
+  id            bigserial primary key,
+  spent_on      date not null,
+  account       text not null,      -- 지출 항목(계정)
+  description   text,
+  amount        bigint not null check (amount >= 0),
+  receipt_path  text,               -- Storage 'receipts' 버킷 경로
+  upload_id     int references public.uploads(id) on delete set null,
+  created_by    uuid references auth.users(id) default auth.uid(),
+  created_at    timestamptz not null default now()
+);
+
+-- ---------------------------------------------------------------------
+-- 9. 수정 이력 (누가, 언제, 무엇을 바꿨는지)
+-- ---------------------------------------------------------------------
+create table if not exists public.audit_log (
+  id          bigserial primary key,
+  table_name  text not null,
+  row_id      text not null,
+  action      text not null,
+  old_data    jsonb,
+  new_data    jsonb,
+  changed_by  uuid default auth.uid(),
+  changed_at  timestamptz not null default now()
+);
+
+create or replace function public.audit_trigger()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.audit_log (table_name, row_id, action, old_data, new_data)
+  values (
+    tg_table_name,
+    coalesce((case when tg_op = 'DELETE' then old.id else new.id end)::text, ''),
+    tg_op,
+    case when tg_op in ('UPDATE','DELETE') then to_jsonb(old) end,
+    case when tg_op in ('UPDATE','INSERT') then to_jsonb(new) end
+  );
+  return coalesce(new, old);
+end $$;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['offerings','members','categories','campaigns','pledges','yearly_totals','expenses','profiles'] loop
+    execute format('drop trigger if exists audit_%1$s on public.%1$s', t);
+    -- INSERT 는 업로드 시 대량 발생하므로 수정/삭제만 기록
+    execute format('create trigger audit_%1$s after update or delete on public.%1$s
+                    for each row execute function public.audit_trigger()', t);
+  end loop;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- 10. 행 단위 보안 (RLS) - 권한 검사는 서버(DB)에서 강제됨
+-- ---------------------------------------------------------------------
+alter table public.profiles      enable row level security;
+alter table public.categories    enable row level security;
+alter table public.members       enable row level security;
+alter table public.uploads       enable row level security;
+alter table public.offerings     enable row level security;
+alter table public.campaigns     enable row level security;
+alter table public.pledges       enable row level security;
+alter table public.yearly_totals enable row level security;
+alter table public.expenses      enable row level security;
+alter table public.audit_log     enable row level security;
+
+-- 기존 정책 제거 후 재생성 (재실행 대비)
+do $$
+declare r record;
+begin
+  for r in select policyname, tablename from pg_policies where schemaname = 'public' loop
+    execute format('drop policy if exists %I on public.%I', r.policyname, r.tablename);
+  end loop;
+end $$;
+
+-- profiles: 본인 행은 읽기, 관리자는 전체 읽기/역할 변경
+create policy profiles_self_read  on public.profiles for select using (id = auth.uid() or public.has_role('admin'));
+create policy profiles_admin_upd  on public.profiles for update using (public.has_role('admin')) with check (public.has_role('admin'));
+
+-- 항목: 승인된 사용자 모두 읽기, 관리자/집계부만 수정
+create policy categories_read  on public.categories for select using (public.has_role('admin','clerk','viewer','finance'));
+create policy categories_write on public.categories for all    using (public.has_role('admin','clerk')) with check (public.has_role('admin','clerk'));
+
+-- 헌금 관련 (성도·헌금·업로드·목표·작정·이월): 조회는 admin/clerk/viewer, 수정은 admin/clerk
+do $$
+declare t text;
+begin
+  foreach t in array array['members','offerings','campaigns','pledges','yearly_totals'] loop
+    execute format('create policy %1$s_read  on public.%1$s for select using (public.has_role(''admin'',''clerk'',''viewer''))', t);
+    execute format('create policy %1$s_write on public.%1$s for all using (public.has_role(''admin'',''clerk'')) with check (public.has_role(''admin'',''clerk''))', t);
+  end loop;
+end $$;
+
+create policy uploads_read  on public.uploads for select using (public.has_role('admin','clerk','viewer','finance'));
+create policy uploads_write on public.uploads for insert with check (
+  (kind in ('online','cash','members') and public.has_role('admin','clerk'))
+  or (kind = 'expense' and public.has_role('admin','finance'))
+);
+
+-- 지출: admin/finance
+create policy expenses_all on public.expenses for all using (public.has_role('admin','finance')) with check (public.has_role('admin','finance'));
+
+-- 이력: 관리자만 조회 (쓰기는 트리거만)
+create policy audit_read on public.audit_log for select using (public.has_role('admin'));
+
+-- ---------------------------------------------------------------------
+-- 11. 영수증 이미지 저장소 (비공개 버킷)
+-- ---------------------------------------------------------------------
+insert into storage.buckets (id, name, public)
+values ('receipts', 'receipts', false)
+on conflict (id) do nothing;
+
+drop policy if exists receipts_rw on storage.objects;
+create policy receipts_rw on storage.objects for all
+  using (bucket_id = 'receipts' and public.has_role('admin','finance'))
+  with check (bucket_id = 'receipts' and public.has_role('admin','finance'));
+
+-- ---------------------------------------------------------------------
+-- 12. 첫 관리자 지정
+--   대시보드 > Authentication > Users 에서 본인 계정을 만든 뒤
+--   아래 이메일을 바꿔서 이 한 줄만 따로 실행하세요.
+-- ---------------------------------------------------------------------
+-- update public.profiles set role = 'admin' where email = 'you@example.com';

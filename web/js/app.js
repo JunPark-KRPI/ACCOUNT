@@ -1,0 +1,227 @@
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+import { parseOfferingNo } from './core.js';
+
+const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const $ = (s) => document.querySelector(s);
+let me = null; // { id, email, role }
+
+// ---------- 공용 도우미 (innerHTML 을 쓰지 않아 이름 등에 섞인 태그가 실행되지 않음) ----------
+function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (k in el && typeof v !== 'string') el[k] = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat()) if (c != null) el.append(c instanceof Node ? c : String(c));
+  return el;
+}
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => t.classList.remove('show'), 2500);
+}
+function fail(error) {
+  console.error(error);
+  toast('오류: ' + (error?.message || error));
+}
+const won = (n) => (n == null ? '-' : '₩' + Number(n).toLocaleString('ko-KR'));
+const can = (...roles) => roles.includes(me?.role);
+
+async function readSheet(file) {
+  // SheetJS 공식 CDN (npm 의 0.18.x 는 보안 패치가 없어 사용하지 않음)
+  const XLSX = await import('https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs');
+  const wb = XLSX.read(await file.arrayBuffer(), { cellDates: true });
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  return XLSX.utils.sheet_to_json(ws, { defval: '' });
+}
+
+// ---------- 로그인 ----------
+async function boot() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) return show('login');
+  const { data, error } = await sb.from('profiles').select('id,email,role').eq('id', session.user.id).single();
+  if (error) return fail(error);
+  me = data;
+  if (me.role === 'pending') return show('pending');
+  show('app');
+  renderTabs();
+}
+
+function show(view) {
+  for (const v of ['login', 'pending', 'app']) $(`#${v}-view`).hidden = v !== view;
+}
+
+$('#login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  $('#login-error').textContent = '';
+  const { error } = await sb.auth.signInWithPassword({ email: f.get('email'), password: f.get('password') });
+  if (error) $('#login-error').textContent = '이메일 또는 비밀번호가 맞지 않습니다.';
+  else boot();
+});
+document.querySelectorAll('.logout').forEach((b) =>
+  b.addEventListener('click', async () => { await sb.auth.signOut(); me = null; show('login'); })
+);
+
+// ---------- 탭 ----------
+const TABS = [
+  { key: 'members', label: '헌금번호·성도 검색', roles: ['admin', 'clerk', 'viewer'], render: renderMembers },
+  { key: 'categories', label: '헌금 항목', roles: ['admin', 'clerk'], render: renderCategories },
+  { key: 'users', label: '사용자 권한', roles: ['admin'], render: renderUsers },
+];
+
+function renderTabs() {
+  $('#me-label').textContent = `${me.email} (${ROLE_LABEL[me.role]})`;
+  const tabs = TABS.filter((t) => can(...t.roles));
+  const nav = $('#tabs');
+  nav.replaceChildren(...tabs.map((t) => h('button', { 'data-key': t.key, onclick: () => open(t) }, t.label)));
+  if (tabs.length) open(tabs[0]);
+  else $('#content').replaceChildren(h('p', {}, '이 역할로 볼 수 있는 화면이 아직 없습니다.'));
+}
+function open(tab) {
+  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.key === tab.key));
+  $('#content').replaceChildren();
+  tab.render($('#content')).catch(fail);
+}
+
+// ---------- 헌금번호 업로드 + 성도 검색 (요구 7, 8) ----------
+const GENDER = (v) => {
+  const s = String(v || '').trim();
+  if (/^(M|남|형제)/i.test(s)) return 'M';
+  if (/^(F|여|자매)/i.test(s)) return 'F';
+  return null;
+};
+
+async function renderMembers(root) {
+  const result = h('div', { class: 'table-wrap' });
+  const q = h('input', { type: 'search', placeholder: '이름 일부 입력' });
+  const search = async () => {
+    const term = q.value.trim();
+    if (!term) return result.replaceChildren();
+    const { data, error } = await sb.from('members').select('*').ilike('name', `%${term}%`).order('name').limit(100);
+    if (error) return fail(error);
+    result.replaceChildren(
+      data.length === 0 ? h('p', { class: 'muted' }, '검색 결과가 없습니다.') :
+      h('table', {},
+        h('tr', {}, h('th', {}, '헌금번호'), h('th', {}, '이름'), h('th', {}, '성별'), h('th', {}, '전화번호')),
+        data.map((m) => h('tr', {},
+          h('td', { class: 'num' }, m.offering_no ?? '-'), h('td', {}, m.name),
+          h('td', {}, m.gender === 'M' ? '남' : m.gender === 'F' ? '여' : '-'), h('td', {}, m.phone || '-'))))
+    );
+  };
+  q.addEventListener('keydown', (e) => e.key === 'Enter' && search());
+
+  root.append(h('section', { class: 'card' },
+    h('h2', {}, '성도 검색'),
+    h('div', { class: 'row' }, h('label', {}, '이름', q), h('button', { onclick: search }, '검색')),
+    h('p', { class: 'muted' }, '헌금내역 조회는 2단계(헌금 업로드)에서 이 화면에 추가됩니다.'),
+    result));
+
+  if (!can('admin', 'clerk')) return;
+  const file = h('input', { type: 'file', accept: '.xlsx,.xls,.csv' });
+  const msg = h('p', { class: 'muted' });
+  const upload = async () => {
+    if (!file.files[0]) return toast('파일을 선택하세요.');
+    const rows = await readSheet(file.files[0]);
+    const recs = [];
+    const bad = [];
+    rows.forEach((r, i) => {
+      const name = String(r['이름'] ?? '').trim();
+      if (!name) return bad.push(i + 2);
+      recs.push({
+        offering_no: parseOfferingNo(r['헌금번호']),
+        name,
+        gender: GENDER(r['성별']),
+        phone: String(r['전화번호'] ?? r['연락처'] ?? '').trim() || null,
+        updated_at: new Date().toISOString(),
+      });
+    });
+    const withNo = recs.filter((r) => r.offering_no != null);
+    const noNo = recs.filter((r) => r.offering_no == null);
+    if (withNo.length) {
+      const { error } = await sb.from('members').upsert(withNo, { onConflict: 'offering_no' });
+      if (error) return fail(error);
+    }
+    if (noNo.length) {
+      // 헌금번호 없는 성도는 같은 이름이 이미 있으면 다시 넣지 않음 (재업로드 중복 방지)
+      const { data: existing, error: e1 } = await sb.from('members').select('name').is('offering_no', null);
+      if (e1) return fail(e1);
+      const have = new Set(existing.map((m) => m.name));
+      noNo.splice(0, noNo.length, ...noNo.filter((r) => !have.has(r.name)));
+    }
+    if (noNo.length) {
+      const { error } = await sb.from('members').insert(noNo);
+      if (error) return fail(error);
+    }
+    await sb.from('uploads').insert({ kind: 'members', file_name: file.files[0].name, row_count: recs.length });
+    msg.textContent = `${recs.length}명 반영 (헌금번호 있음 ${withNo.length}, 없음 ${noNo.length})` +
+      (bad.length ? `. 이름이 비어 건너뛴 줄: ${bad.join(', ')}` : '');
+    toast('업로드 완료');
+  };
+  root.append(h('section', { class: 'card' },
+    h('h2', {}, '헌금번호 기장파일 업로드'),
+    h('p', { class: 'muted' }, '첫 줄 머리글: 헌금번호, 이름, 성별, 전화번호 (성별·전화번호는 선택). 같은 헌금번호가 있으면 덮어씁니다.'),
+    h('div', { class: 'row' }, h('label', {}, '파일 (.xlsx / .csv)', file), h('button', { onclick: () => upload().catch(fail) }, '업로드')),
+    msg));
+}
+
+// ---------- 헌금 항목 관리 ----------
+async function renderCategories(root) {
+  const { data, error } = await sb.from('categories').select('*').order('sort_order');
+  if (error) throw error;
+  const rows = data.map((c) => {
+    const name = h('input', { value: c.name });
+    const aliases = h('input', { value: (c.aliases || []).join(', ') });
+    const grp = h('select', {}, h('option', { value: 'general' }, '일반재정'), h('option', { value: 'other' }, '그 외'));
+    grp.value = c.grp;
+    const order = h('input', { type: 'number', value: String(c.sort_order), style: 'width:70px' });
+    const active = h('input', { type: 'checkbox', checked: c.active });
+    const save = async () => {
+      const { error } = await sb.from('categories').update({
+        name: name.value.trim(),
+        aliases: aliases.value.split(',').map((s) => s.trim()).filter(Boolean),
+        grp: grp.value, sort_order: Number(order.value), active: active.checked,
+      }).eq('id', c.id);
+      error ? fail(error) : toast('저장했습니다');
+    };
+    return h('tr', {}, h('td', {}, name), h('td', {}, aliases), h('td', {}, grp), h('td', {}, order),
+      h('td', {}, active), h('td', {}, h('button', { class: 'small', onclick: save }, '저장')));
+  });
+  root.append(h('section', { class: 'card' },
+    h('h2', {}, '헌금 항목'),
+    h('p', { class: 'muted' }, '별칭: 업로드 파일에 다른 이름으로 적혀 와도 같은 항목으로 인식할 이름들 (쉼표로 구분).'),
+    h('div', { class: 'table-wrap' }, h('table', {},
+      h('tr', {}, ['보고서 표기', '별칭', '구분', '순서', '사용', ''].map((t) => h('th', {}, t))),
+      rows))));
+}
+
+// ---------- 사용자 권한 (요구 2, 9) ----------
+const ROLE_LABEL = { admin: '관리자', clerk: '집계부(입력·수정)', viewer: '조회', finance: '재정(지출)', pending: '승인 대기' };
+
+async function renderUsers(root) {
+  const { data, error } = await sb.from('profiles').select('*').order('created_at');
+  if (error) throw error;
+  const rows = data.map((p) => {
+    const sel = h('select', { disabled: p.id === me.id }, Object.entries(ROLE_LABEL).map(([v, l]) => h('option', { value: v }, l)));
+    sel.value = p.role;
+    sel.addEventListener('change', async () => {
+      const { error } = await sb.from('profiles').update({ role: sel.value }).eq('id', p.id);
+      error ? fail(error) : toast(`${p.email}: ${ROLE_LABEL[sel.value]}`);
+    });
+    return h('tr', {}, h('td', {}, p.email), h('td', {}, sel), h('td', {}, new Date(p.created_at).toLocaleDateString('ko-KR')));
+  });
+  root.append(h('section', { class: 'card' },
+    h('h2', {}, '사용자 권한'),
+    h('p', { class: 'muted' }, '새 사용자는 Supabase 대시보드 > Authentication > Users 에서 초대(Invite)한 뒤 여기서 역할을 지정합니다. 본인 역할은 바꿀 수 없습니다.'),
+    h('div', { class: 'table-wrap' }, h('table', {},
+      h('tr', {}, h('th', {}, '이메일'), h('th', {}, '역할'), h('th', {}, '가입일')), rows))));
+}
+
+sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT') show('login'); });
+boot().catch(fail);

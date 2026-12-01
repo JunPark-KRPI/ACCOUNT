@@ -1,0 +1,306 @@
+// =====================================================================
+// 헌금 집계 핵심 계산 로직 (브라우저·Node 공용, 외부 의존성 없음)
+// DB에서 읽은 행을 받아 보고서 숫자를 만든다. 화면 코드와 분리해 테스트한다.
+// =====================================================================
+
+const sum = (arr) => arr.reduce((a, b) => a + b, 0);
+
+/** 'YYYY-MM-DD' 의 연도 */
+export const yearOf = (d) => Number(String(d).slice(0, 4));
+
+/** 헌금자 식별 키: 성도ID > 헌금번호 > 이름 (참여인원 계산용) */
+export function donorKey(o) {
+  if (o.member_id != null) return 'm' + o.member_id;
+  if (o.offering_no != null) return 'n' + o.offering_no;
+  if (o.donor_name) return 'x' + String(o.donor_name).trim();
+  return null; // 무명: 인원에 포함하지 않음
+}
+
+function distinctDonors(rows) {
+  const s = new Set();
+  for (const r of rows) {
+    const k = donorKey(r);
+    if (k) s.add(k);
+  }
+  return s.size;
+}
+
+/**
+ * 주별헌금내역
+ * @param {Array} categories  [{id, code, name, grp, sort_order, active}]
+ * @param {Array} offerings   [{week_date, channel:'online'|'cash', category_id, amount, ...}]
+ * @param {string} weekDate   'YYYY-MM-DD'
+ */
+export function weeklyReport(categories, offerings, weekDate) {
+  const week = offerings.filter((o) => o.week_date === weekDate);
+  const cats = [...categories].filter((c) => c.active !== false).sort((a, b) => a.sort_order - b.sort_order);
+  const line = (c) => {
+    const rows = week.filter((o) => o.category_id === c.id);
+    const online = sum(rows.filter((o) => o.channel === 'online').map((o) => o.amount));
+    const cash = sum(rows.filter((o) => o.channel === 'cash').map((o) => o.amount));
+    return { id: c.id, code: c.code, name: c.name, grp: c.grp, online, cash, total: online + cash };
+  };
+  const general = cats.filter((c) => c.grp === 'general').map(line);
+  const other = cats.filter((c) => c.grp !== 'general').map(line);
+  const tot = (ls) => ({
+    online: sum(ls.map((l) => l.online)),
+    cash: sum(ls.map((l) => l.cash)),
+    total: sum(ls.map((l) => l.total)),
+  });
+  return {
+    weekDate,
+    general,
+    generalTotal: tot(general),
+    other,
+    grandTotal: tot([...general, ...other]),
+  };
+}
+
+/**
+ * 연도별 합계 = (이월 합계 yearly_totals) + (해당 연도 상세 헌금, asOf 이하)
+ * categoryId 가 null 이면 전체 헌금
+ */
+export function yearTotal({ offerings, yearlyTotals, categoryId, year, asOf }) {
+  const carry = yearlyTotals.find(
+    (y) => (y.category_id ?? null) === (categoryId ?? null) && y.year === year
+  );
+  const rows = offerings.filter(
+    (o) =>
+      yearOf(o.week_date) === year &&
+      o.week_date <= asOf &&
+      (categoryId == null || o.category_id === categoryId)
+  );
+  const dOnline = sum(rows.filter((o) => o.channel === 'online').map((o) => o.amount));
+  const dCash = sum(rows.filter((o) => o.channel === 'cash').map((o) => o.amount));
+  // 이월 합계에 은행/직접 구분이 없으면(null) 구분 칸은 '-' 로 표시
+  const splitKnown = !carry || (carry.online_amount != null && carry.cash_amount != null);
+  const online = splitKnown ? (carry?.online_amount ?? 0) + dOnline : null;
+  const cash = splitKnown ? (carry?.cash_amount ?? 0) + dCash : null;
+  const total = (carry?.total_amount ?? 0) + dOnline + dCash;
+  return { year, total, online, cash };
+}
+
+function blockFor({ offerings, yearlyTotals, categoryId, weekDate, years }) {
+  const week = offerings.filter(
+    (o) => o.week_date === weekDate && (categoryId == null || o.category_id === categoryId)
+  );
+  const weekOnline = sum(week.filter((o) => o.channel === 'online').map((o) => o.amount));
+  const weekCash = sum(week.filter((o) => o.channel === 'cash').map((o) => o.amount));
+  const byYear = years.map((year) =>
+    yearTotal({ offerings, yearlyTotals, categoryId, year, asOf: weekDate })
+  );
+  const cumulative = {
+    total: sum(byYear.map((y) => y.total)),
+    online: byYear.every((y) => y.online != null) ? sum(byYear.map((y) => y.online)) : null,
+    cash: byYear.every((y) => y.cash != null) ? sum(byYear.map((y) => y.cash)) : null,
+  };
+  return {
+    week: { online: weekOnline, cash: weekCash, total: weekOnline + weekCash },
+    participants: distinctDonors(week),
+    byYear: [...byYear].sort((a, b) => b.year - a.year), // 보고서는 최근 연도가 위
+    cumulative,
+  };
+}
+
+const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+/**
+ * 건축헌금내역 (건축 / 전체 헌금 / 수양관 3블록)
+ * @param opts.buildingId, opts.retreatId : 항목 id
+ * @param opts.campaigns [{category_id, pledge_amount, goal_amount, start_year}]
+ */
+export function buildingReport({ offerings, yearlyTotals, campaigns, buildingId, retreatId, weekDate }) {
+  const thisYear = yearOf(weekDate);
+  const camp = (id) => campaigns.find((c) => c.category_id === id) || {};
+  const bCamp = camp(buildingId);
+  const rCamp = camp(retreatId);
+
+  const building = blockFor({
+    offerings, yearlyTotals, categoryId: buildingId, weekDate,
+    years: range(bCamp.start_year ?? thisYear, thisYear),
+  });
+  const pledge = bCamp.pledge_amount ?? null;
+  building.pledge = pledge;
+  building.goal = bCamp.goal_amount ?? null;
+  building.thisYear = building.byYear.find((y) => y.year === thisYear);
+  building.remaining = pledge != null ? pledge - building.cumulative.total : null;
+  building.progress = pledge ? building.cumulative.total / pledge : null;
+
+  const total = blockFor({
+    offerings, yearlyTotals, categoryId: null, weekDate,
+    years: range(bCamp.start_year ?? thisYear, thisYear),
+  });
+
+  const retreat = blockFor({
+    offerings, yearlyTotals, categoryId: retreatId, weekDate,
+    years: range(rCamp.start_year ?? thisYear, thisYear),
+  });
+  retreat.pledge = rCamp.pledge_amount ?? null;
+  retreat.goal = rCamp.goal_amount ?? null;
+  retreat.remaining = retreat.pledge != null ? retreat.pledge - retreat.cumulative.total : null;
+  retreat.progress = retreat.pledge ? retreat.cumulative.total / retreat.pledge : null;
+
+  return { weekDate, building, total, retreat };
+}
+
+/** 기간·항목별 합계 (요구 10) */
+export function periodSummary(categories, offerings, from, to) {
+  const rows = offerings.filter((o) => o.week_date >= from && o.week_date <= to);
+  return categories.map((c) => {
+    const r = rows.filter((o) => o.category_id === c.id);
+    const online = sum(r.filter((o) => o.channel === 'online').map((o) => o.amount));
+    const cash = sum(r.filter((o) => o.channel === 'cash').map((o) => o.amount));
+    return { id: c.id, name: c.name, online, cash, total: online + cash };
+  });
+}
+
+// ---------------------------------------------------------------------
+// 업로드 처리
+// ---------------------------------------------------------------------
+
+const norm = (s) => String(s ?? '').replace(/\s+/g, '').trim();
+
+/** 파일에 적힌 항목 이름 → 항목 (이름·별칭 공백 무시 비교) */
+export function matchCategory(categories, label) {
+  const n = norm(label);
+  return categories.find(
+    (c) => norm(c.name) === n || (c.aliases || []).some((a) => norm(a) === n)
+  ) || null;
+}
+
+/** '1,234원', '₩1,234', 1234 → 1234 */
+export function parseAmount(v) {
+  if (typeof v === 'number') return Math.round(v);
+  const s = String(v ?? '').replace(/[₩원,\s]/g, '');
+  if (s === '' || s === '-') return 0;
+  const n = Number(s);
+  if (!Number.isFinite(n)) throw new Error(`금액을 읽을 수 없습니다: ${v}`);
+  return Math.round(n);
+}
+
+/** 엑셀 날짜/문자 → 'YYYY-MM-DD' */
+export function parseDate(v) {
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  if (typeof v === 'number') {
+    // 엑셀 일련번호 (1900 날짜 체계)
+    const d = new Date(Date.UTC(1899, 11, 30) + v * 86400000);
+    return d.toISOString().slice(0, 10);
+  }
+  const m = String(v ?? '').trim().match(/(\d{4})[.\-/년\s]*(\d{1,2})[.\-/월\s]*(\d{1,2})/);
+  if (!m) return null;
+  return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+}
+
+/** 헌금번호: '123번_홍길동' 같은 메모에서도 번호를 뽑는다 */
+export function parseOfferingNo(v) {
+  if (v == null || v === '') return null;
+  if (typeof v === 'number') return v;
+  const m = String(v).match(/(\d+)/);
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * 업로드 행 정리 (임시 서식: 일자, 구분, 헌금번호, 이름, 헌금종류, 금액, 비고)
+ * - 집계 기간 밖 거래 → 제외 (요구 3: 전주 내역이 섞여 들어오는 문제)
+ * - 같은 파일 안 동일 거래는 순번을 붙여 구분, 이미 저장된 거래는 dedupe_key 로 DB가 거부
+ */
+export function prepareOfferingRows(rawRows, { categories, members = [], weekDate, periodStart, periodEnd, defaultChannel }) {
+  const accepted = [];
+  const outOfPeriod = [];
+  const errors = [];
+  const seen = new Map();
+  const byNo = new Map(members.filter((m) => m.offering_no != null).map((m) => [m.offering_no, m]));
+  const byName = new Map();
+  for (const m of members) {
+    const k = norm(m.name);
+    byName.set(k, byName.has(k) ? 'DUP' : m); // 동명이인은 이름만으로 연결하지 않음
+  }
+
+  rawRows.forEach((r, i) => {
+    const line = i + 2; // 머리글 다음 줄부터
+    try {
+      const txDate = parseDate(r['일자']);
+      if (!txDate) throw new Error('일자 없음');
+      if ((periodStart && txDate < periodStart) || (periodEnd && txDate > periodEnd)) {
+        outOfPeriod.push({ line, txDate });
+        return;
+      }
+      const cat = matchCategory(categories, r['헌금종류']);
+      if (!cat) throw new Error(`모르는 헌금종류: ${r['헌금종류']}`);
+      const chRaw = norm(r['구분']);
+      const channel = chRaw ? (/현금|직접/.test(chRaw) ? 'cash' : 'online') : defaultChannel;
+      if (!channel) throw new Error('구분(온라인/현금) 없음');
+      const amount = parseAmount(r['금액']);
+      const name = r['이름'] ? String(r['이름']).trim() : null;
+      const no = parseOfferingNo(r['헌금번호']);
+      let member = no != null ? byNo.get(no) : null;
+      if (!member && name) {
+        const m = byName.get(norm(name));
+        if (m && m !== 'DUP') member = m;
+      }
+      const base = [channel, txDate, no ?? '', norm(name), cat.code, amount, norm(r['비고'])].join('|');
+      const n = (seen.get(base) || 0) + 1;
+      seen.set(base, n);
+      accepted.push({
+        week_date: weekDate,
+        tx_date: txDate,
+        channel,
+        category_id: cat.id,
+        member_id: member ? member.id : null,
+        offering_no: no ?? (member ? member.offering_no : null),
+        donor_name: name,
+        amount,
+        memo: r['비고'] ? String(r['비고']) : null,
+        dedupe_key: base + '|' + n,
+        number_written: no != null, // 입금자가 헌금번호를 적었는지 (안내문자 대상 판별)
+      });
+    } catch (e) {
+      errors.push({ line, message: e.message });
+    }
+  });
+  return { accepted, outOfPeriod, errors };
+}
+
+// ---------------------------------------------------------------------
+// 안내문자 (요구 12)
+// ---------------------------------------------------------------------
+
+export function honorific(gender) {
+  if (gender === 'M') return '형제님';
+  if (gender === 'F') return '자매님';
+  return '성도님';
+}
+
+export function smsText(member) {
+  const no = member.offering_no;
+  return [
+    '안녕하세요?',
+    '헌금집계부에서 안내해 드립니다.',
+    '',
+    '온라인 헌금 시, "반드시(!)" 본인의 헌금번호를 함께 기재해서 입금을 부탁드립니다. 헌금번호를 기입하지 않으면 담당자가 데이터를 일일히 다 찾아야하는 번거로움이 있기 때문에 어려움이 많이 있습니다.',
+    '안내를 드렸어도 잘 지켜지지 않는 부분이 있어서 양해를 부탁드립니다.',
+    '',
+    `예시) ${no}번_${member.name}`,
+    '',
+    `${honorific(member.gender)}의 헌금번호는 ${no}번 입니다.`,
+    '익월부터는 해당 헌금번호를 꼭 이름과 함께 기재해 주시길 부탁드립니다.',
+  ].join('\n');
+}
+
+/** 해당 주에 헌금번호 없이 온라인 입금한 성도 (헌금번호가 등록된 사람만) */
+export function missingNumberDonors(offerings, members, weekDate) {
+  const ids = new Set(
+    offerings
+      .filter((o) => o.week_date === weekDate && o.channel === 'online' && o.number_written === false && o.member_id != null)
+      .map((o) => o.member_id)
+  );
+  return members.filter((m) => ids.has(m.id) && m.offering_no != null);
+}
+
+/** 메모장(.txt)용 묶음 출력 */
+export function smsBatchText(members) {
+  const sep = '-'.repeat(40);
+  return members
+    .map((m) => [`[받는 사람] ${m.name} / ${m.phone || '전화번호 없음'} / ${m.offering_no}번`, sep, smsText(m), sep].join('\n'))
+    .join('\n\n');
+}
