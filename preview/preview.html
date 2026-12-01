@@ -35,16 +35,41 @@ button:disabled { opacity: .5; cursor: default; }
 table { border-collapse: collapse; width: 100%; font-size: 14px; }
 th, td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; }
 th { background: var(--head); }
-td.num { text-align: right; font-variant-numeric: tabular-nums; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: #1d2330; color: #fff;
   padding: 8px 16px; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; margin: 0; }
 #toast.show { opacity: .95; }
 
+/* 대시보드 */
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 16px; }
+.grid2 > * { min-width: 0; margin-bottom: 0; }
+.grid2 + .card { margin-top: 16px; }
+.compact table { font-size: 13px; }
+.compact th, .compact td { padding: 5px 6px; }
+.compact td:first-child { white-space: nowrap; }
+.big { font-size: 28px; font-weight: 700; margin: 0; font-variant-numeric: tabular-nums; }
+.progress { height: 12px; background: var(--head); border-radius: 6px; overflow: hidden; margin: 10px 0 4px; }
+.progress > div { height: 100%; background: var(--accent); }
+
+/* 보고서 */
+.report-title { text-align: center; font-size: 22px; }
+td.center { text-align: center; }
+.right { text-align: right; }
+tr.sum th, tr.sum td { background: #fff7c2; font-weight: 700; }
+th.grp { background: #e3ecdf; }
+
+/* 인쇄: 보고서만 */
+@media print {
+  .topbar, .preview-bar, .no-print, #toast { display: none !important; }
+  body { background: #fff; }
+  #content { padding: 0; max-width: none; }
+  .card { border: 0; padding: 0; }
+  th, td { border-color: #555; }
+}
+
 .preview-bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 8px max(16px, 5vw);
   background: #fff4d6; color: #5c4400; font-size: 13px; border-bottom: 1px solid #ecd9a0; }
 .preview-bar select { width: auto; padding: 2px 6px; font-size: 13px; }
-tr.sum th, tr.sum td { background: #fff7c2; font-weight: 700; }
-th.grp { background: #e3ecdf; }
 pre.sms { white-space: pre-wrap; background: var(--head); padding: 12px; border-radius: 6px; font: 14px/1.6 inherit; margin: 0; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) { --bg: #14171d; --card: #1d222b; --text: #e7eaf0; --muted: #9aa4b5; --line: #343b48; --head: #262d38; }
@@ -195,7 +220,7 @@ function yearTotal({ offerings, yearlyTotals, categoryId, year, asOf }) {
   return { year, total, online, cash };
 }
 
-function blockFor({ offerings, yearlyTotals, categoryId, weekDate, years }) {
+function blockFor({ offerings, weekDetail, yearlyTotals, categoryId, weekDate, years }) {
   const week = offerings.filter(
     (o) => o.week_date === weekDate && (categoryId == null || o.category_id === categoryId)
   );
@@ -211,7 +236,10 @@ function blockFor({ offerings, yearlyTotals, categoryId, weekDate, years }) {
   };
   return {
     week: { online: weekOnline, cash: weekCash, total: weekOnline + weekCash },
-    participants: participantCount(week),
+    // 합계는 주별 합계 행으로도 계산되지만, 참여인원은 성도별 상세 행이 있어야 한다
+    participants: participantCount(
+      (weekDetail || week).filter((o) => o.week_date === weekDate && (categoryId == null || o.category_id === categoryId))
+    ),
     byYear: [...byYear].sort((a, b) => b.year - a.year), // 보고서는 최근 연도가 위
     cumulative,
   };
@@ -221,17 +249,19 @@ const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from
 
 /**
  * 건축헌금내역 (건축 / 전체 헌금 / 수양관 3블록)
+ * @param opts.offerings  상세 행 또는 (week_date, category_id, channel, amount) 주별 합계 행
+ * @param opts.weekDetail 해당 주 성도별 상세 행 (참여인원용, offerings 가 합계 행일 때 필요)
  * @param opts.buildingId, opts.retreatId : 항목 id
  * @param opts.campaigns [{category_id, pledge_amount, goal_amount, start_year}]
  */
-function buildingReport({ offerings, yearlyTotals, campaigns, buildingId, retreatId, weekDate }) {
+function buildingReport({ offerings, weekDetail, yearlyTotals, campaigns, buildingId, retreatId, weekDate }) {
   const thisYear = yearOf(weekDate);
   const camp = (id) => campaigns.find((c) => c.category_id === id) || {};
   const bCamp = camp(buildingId);
   const rCamp = camp(retreatId);
 
   const building = blockFor({
-    offerings, yearlyTotals, categoryId: buildingId, weekDate,
+    offerings, weekDetail, yearlyTotals, categoryId: buildingId, weekDate,
     years: range(bCamp.start_year ?? thisYear, thisYear),
   });
   const pledge = bCamp.pledge_amount ?? null;
@@ -242,12 +272,12 @@ function buildingReport({ offerings, yearlyTotals, campaigns, buildingId, retrea
   building.progress = pledge ? building.cumulative.total / pledge : null;
 
   const total = blockFor({
-    offerings, yearlyTotals, categoryId: null, weekDate,
+    offerings, weekDetail, yearlyTotals, categoryId: null, weekDate,
     years: range(bCamp.start_year ?? thisYear, thisYear),
   });
 
   const retreat = blockFor({
-    offerings, yearlyTotals, categoryId: retreatId, weekDate,
+    offerings, weekDetail, yearlyTotals, categoryId: retreatId, weekDate,
     years: range(rCamp.start_year ?? thisYear, thisYear),
   });
   retreat.pledge = rCamp.pledge_amount ?? null;
@@ -420,6 +450,168 @@ function smsBatchText(members) {
     .join('\n\n');
 }
 
+const { setupReports, renderDashboard, renderSettlement } = (() => {
+// 대시보드 / 정산(주별헌금내역·건축헌금내역 출력) 화면
+// app.js 의 h, won, sb 를 받아 쓴다 (setup 으로 주입).
+
+
+let h, won, sb;
+function setupReports(deps) { ({ h, won, sb } = deps); }
+
+const pct = (x) => (x == null ? '-' : (x * 100).toFixed(2) + '%');
+const num = (v) => h('td', { class: 'num' }, v);
+
+// Supabase 는 한 번에 최대 1000행만 돌려주므로 나눠서 모두 받는다
+async function fetchAll(build) {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await build().range(from, from + 999);
+    if (error) throw error;
+    out.push(...data);
+    if (data.length < 1000) return out;
+  }
+}
+
+/** 보고서에 필요한 데이터 한 번에 읽기 */
+async function loadData() {
+  const [cats, sums, yearly, camps] = await Promise.all([
+    sb.from('categories').select('*').order('sort_order'),
+    fetchAll(() => sb.from('offering_week_sums').select('week_date,category_id,channel,amount').order('week_date')),
+    sb.from('yearly_totals').select('*'),
+    sb.from('campaigns').select('*'),
+  ]);
+  for (const r of [cats, yearly, camps]) if (r.error) throw r.error;
+  const categories = cats.data.filter((c) => c.active !== false);
+  const weeks = [...new Set(sums.map((s) => s.week_date))].sort().reverse();
+  const id = (code) => categories.find((c) => c.code === code)?.id;
+  return { categories, sums, yearly: yearly.data, campaigns: camps.data, weeks, buildingId: id('building'), retreatId: id('retreat') };
+}
+
+async function weekDetail(weekDate) {
+  return fetchAll(() => sb.from('offerings')
+    .select('week_date,tx_date,channel,category_id,member_id,offering_no,donor_name,amount')
+    .eq('week_date', weekDate).order('id'));
+}
+
+async function building(d, weekDate) {
+  return buildingReport({
+    offerings: d.sums, weekDetail: await weekDetail(weekDate), yearlyTotals: d.yearly, campaigns: d.campaigns,
+    buildingId: d.buildingId, retreatId: d.retreatId, weekDate,
+  });
+}
+
+const empty = (root) => root.append(h('section', { class: 'card' },
+  h('h2', {}, '아직 헌금 데이터가 없습니다'),
+  h('p', { class: 'muted' }, '헌금내역을 업로드하면 이곳에 당주·지난주 헌금과 건축헌금 현황이 표시됩니다.')));
+
+// ---------------- 대시보드 ----------------
+async function renderDashboard(root) {
+  const d = await loadData();
+  if (!d.weeks.length) return empty(root);
+  const [thisWeek, lastWeek] = d.weeks;
+  const cur = weeklyReport(d.categories, d.sums, thisWeek);
+  const prev = lastWeek ? weeklyReport(d.categories, d.sums, lastWeek) : null;
+
+  const weekCard = (title, r) => {
+    if (!r) return h('section', { class: 'card' }, h('h2', {}, title), h('p', { class: 'muted' }, '데이터 없음'));
+    const rows = [...r.general, ...r.other].filter((l) => l.total > 0);
+    return h('section', { class: 'card compact' },
+      h('h2', {}, `${title} · ${r.weekDate}`),
+      h('p', { class: 'big' }, won(r.grandTotal.total)),
+      h('p', { class: 'muted' }, `온라인 ${won(r.grandTotal.online)} · 현금 ${won(r.grandTotal.cash)} · 일반재정 ${won(r.generalTotal.total)}`),
+      h('div', { class: 'table-wrap' }, h('table', {},
+        h('tr', {}, h('th', {}, '항목'), h('th', {}, '온라인'), h('th', {}, '현금'), h('th', {}, '합계')),
+        rows.map((l) => h('tr', {}, h('td', {}, l.name), num(won(l.online)), num(won(l.cash)), num(won(l.total)))))));
+  };
+
+  const b = (await building(d, thisWeek)).building;
+  const bar = h('div', { class: 'progress' }, h('div', { style: `width:${Math.min(100, (b.progress ?? 0) * 100)}%` }));
+  const bCard = h('section', { class: 'card' },
+    h('h2', {}, `건축헌금 현황 · ${thisWeek}`),
+    h('p', { class: 'big' }, won(b.cumulative.total), h('span', { class: 'muted' }, ' 누계')),
+    b.pledge != null
+      ? [bar, h('p', { class: 'muted' }, `작정액 ${won(b.pledge)} 중 ${pct(b.progress)} · 남은 금액 ${won(b.remaining)}`)]
+      : h('p', { class: 'muted' }, '작정액이 아직 입력되지 않아 진행률은 표시하지 않습니다.'),
+    h('div', { class: 'table-wrap' }, h('table', {},
+      h('tr', {}, h('th', {}, ''), h('th', {}, '합계'), h('th', {}, '은행입금'), h('th', {}, '직접입금')),
+      h('tr', {}, h('td', {}, '당주 건축헌금'), num(won(b.week.total)), num(won(b.week.online)), num(won(b.week.cash))),
+      b.thisYear && h('tr', {}, h('td', {}, `${b.thisYear.year}년 누계`), num(won(b.thisYear.total)), num(won(b.thisYear.online)), num(won(b.thisYear.cash))),
+      h('tr', {}, h('td', {}, '당주 참여인원'), num(`${b.participants}명`), num(''), num('')))));
+
+  root.append(h('div', { class: 'grid2' }, weekCard('당주 헌금', cur), weekCard('지난주 헌금', prev)), bCard);
+}
+
+// ---------------- 정산 ----------------
+async function renderSettlement(root) {
+  const d = await loadData();
+  if (!d.weeks.length) return empty(root);
+  const sel = h('select', { id: 'settle-week' }, d.weeks.map((w) => h('option', { value: w }, w)));
+  const out = h('div', { id: 'print-area' });
+  const show = async (which) => {
+    out.replaceChildren(h('p', { class: 'muted' }, '계산 중...'));
+    const node = which === 'weekly' ? weeklyTable(d, sel.value) : buildingTable(await building(d, sel.value));
+    out.replaceChildren(node,
+      h('div', { class: 'row no-print', style: 'margin-top:12px' },
+        h('button', { class: 'secondary', onclick: () => window.print() }, '인쇄 / PDF 저장')));
+  };
+  root.append(h('section', { class: 'card no-print' },
+    h('h2', {}, '정산'),
+    h('div', { class: 'row' },
+      h('label', {}, '집계 주일', sel),
+      h('button', { onclick: () => show('weekly').catch(console.error) }, '주별헌금내역 출력'),
+      h('button', { onclick: () => show('building').catch(console.error) }, '건축헌금내역 출력'))),
+    out);
+}
+
+function weeklyTable(d, weekDate) {
+  const w = weeklyReport(d.categories, d.sums, weekDate);
+  const line = (l) => h('tr', {}, h('td', {}, l.name), num(won(l.online)), num(won(l.cash)), num(won(l.total)));
+  const sumRow = (label, t) => h('tr', { class: 'sum' }, h('th', {}, label), num(won(t.online)), num(won(t.cash)), num(won(t.total)));
+  return h('section', { class: 'card report' },
+    h('h2', { class: 'report-title' }, '주별헌금내역'),
+    h('div', { class: 'table-wrap' }, h('table', {},
+      h('tr', {}, h('th', {}, '일자'), h('td', { colspan: '3', class: 'center' }, weekDate)),
+      h('tr', {}, h('th', {}, '헌금종류'), h('th', {}, '온라인'), h('th', {}, '현금'), h('th', {}, '총합(계좌입금+현금)')),
+      h('tr', {}, h('th', { colspan: '4', class: 'grp' }, '일반재정')),
+      w.general.map(line),
+      sumRow('일반재정 합계', w.generalTotal),
+      w.other.map(line),
+      sumRow('구분별 합계', w.grandTotal))));
+}
+
+function buildingTable(r) {
+  const yearRows = (blk, suffix) => blk.byYear.map((y) =>
+    h('tr', {}, h('td', {}, `${y.year}' ${suffix}`), num(won(y.total)), num(won(y.online)), num(won(y.cash))));
+  const row = (label, a, b, c) => h('tr', {}, h('td', {}, label), num(a), num(b ?? ''), num(c ?? ''));
+  const head = (t) => h('tr', {}, h('th', { colspan: '4', class: 'grp' }, t));
+  const B = r.building, T = r.total, R = r.retreat;
+  return h('section', { class: 'card report' },
+    h('h2', { class: 'report-title' }, '건축헌금내역'),
+    h('p', { class: 'muted right' }, `집계일자: ${r.weekDate}`),
+    h('div', { class: 'table-wrap' }, h('table', {},
+      h('tr', {}, h('th', {}, '항목'), h('th', {}, '총합금액'), h('th', {}, '은행입금'), h('th', {}, '직접입금')),
+      head('건축헌금'),
+      row('작정액', won(B.pledge)),
+      row('현재 누계금액', won(B.cumulative.total), won(B.cumulative.online), won(B.cumulative.cash)),
+      B.thisYear && row(`${String(B.thisYear.year).slice(2)}년 누계`, won(B.thisYear.total), won(B.thisYear.online), won(B.thisYear.cash)),
+      row('당주 건축헌금', won(B.week.total), won(B.week.online), won(B.week.cash)),
+      row('참여인원', `${B.participants}명`),
+      row('남은 금액', won(B.remaining)),
+      row('진행 비율', pct(B.progress)),
+      yearRows(B, '합계'),
+      head('전체 헌금'),
+      row('당주 헌금 전체', won(T.week.total), won(T.week.online), won(T.week.cash)),
+      row('참여인원', `${T.participants}명`),
+      yearRows(T, '합계'),
+      head('수양관 건축'),
+      row('전체 누계', won(R.cumulative.total)),
+      row('당주 수양관 건축헌금', won(R.week.total), won(R.week.online), won(R.week.cash)),
+      row('참여인원', `${R.participants}명`),
+      yearRows(R, '합계'))));
+}
+
+return { setupReports, renderDashboard, renderSettlement };
+})();
 // ===== 미리보기 전용: Supabase 대신 브라우저 메모리의 가짜 데이터로 동작 =====
 // 새로고침하면 초기화된다. 실제 성도 정보·Supabase 키는 들어 있지 않다.
 const DEMO = window.__DEMO__;
@@ -437,7 +629,36 @@ const db = {
     { id: 4, offering_no: null, name: '박소망', gender: 'M', phone: null },
   ],
   uploads: [],
+  offerings: [],
+  yearly_totals: [],
+  campaigns: DEMO.campaigns.map((c) => ({ ...c })),
 };
+{
+  // 11/29 주 + 가상의 지난주(11/22, 11/29의 약 90%) 상세 행
+  const prevWeek = '2026-11-22';
+  const prev = DEMO.weekRows.map((r) => ({ ...r, week_date: prevWeek, amount: Math.round((r.amount * 0.9) / 100) * 100 }));
+  const all = [...prev, ...DEMO.weekRows];
+  all.forEach((r, i) => db.offerings.push({ id: i + 1, tx_date: r.week_date, ...r }));
+  // 2026 이월 합계에서 지난주 몫을 빼서 11/29 누계가 사진과 같게 유지
+  const prevSum = (catId, ch) => prev.filter((r) => (catId == null || r.category_id === catId) && r.channel === ch).reduce((a, r) => a + r.amount, 0);
+  for (const y of DEMO.yearlyTotals) {
+    const t = { ...y };
+    if (t.year === 2026) {
+      const on = prevSum(t.category_id, 'online'), ca = prevSum(t.category_id, 'cash');
+      t.online_amount -= on; t.cash_amount -= ca; t.total_amount -= on + ca;
+    }
+    db.yearly_totals.push(t);
+  }
+  const agg = new Map();
+  for (const o of db.offerings) {
+    const k = [o.week_date, o.category_id, o.channel].join('|');
+    agg.set(k, (agg.get(k) || 0) + o.amount);
+  }
+  db.offering_week_sums = [...agg].map(([k, amount]) => {
+    const [week_date, c, channel] = k.split('|');
+    return { week_date, category_id: Number(c), channel, amount };
+  });
+}
 let seq = 1000;
 
 function mockClient() {
@@ -451,6 +672,7 @@ function mockClient() {
     ilike(c, p) { const s = p.replace(/%/g, ''); this.f.push((r) => String(r[c] ?? '').includes(s)); return this; }
     order(c) { this.ord = c; return this; }
     limit(n) { this.lim = n; return this; }
+    range(a, b) { this.rg = [a, b]; return this; }
     single() { this.one = true; return this; }
     update(p) { this.op = 'update'; this.p = p; return this; }
     insert(p) { this.op = 'insert'; this.p = p; return this; }
@@ -471,6 +693,7 @@ function mockClient() {
       let rows = T.filter(match);
       if (this.ord) rows = [...rows].sort((a, b) => (a[this.ord] > b[this.ord] ? 1 : a[this.ord] < b[this.ord] ? -1 : 0));
       if (this.lim) rows = rows.slice(0, this.lim);
+      if (this.rg) rows = rows.slice(this.rg[0], this.rg[1] + 1);
       rows = rows.map((r) => ({ ...r }));
       return { data: this.one ? rows[0] ?? null : rows, error: null };
     }
@@ -497,59 +720,6 @@ function loadXLSX() {
   });
 }
 
-// ---------- 보고서 미리보기 (2단계에서 실제 화면으로 옮길 내용) ----------
-const pct = (x) => (x == null ? '-' : (x * 100).toFixed(2) + '%');
-const cell = (v, cls = 'num') => h('td', { class: cls }, v);
-
-async function renderReports(root) {
-  const cats = db.categories.filter((c) => c.active !== false);
-  const w = weeklyReport(cats, DEMO.weekRows, DEMO.WEEK);
-  const line = (l) => h('tr', {}, h('td', {}, l.name), cell(won(l.online)), cell(won(l.cash)), cell(won(l.total)));
-  const sumRow = (label, t) => h('tr', { class: 'sum' }, h('th', {}, label), cell(won(t.online)), cell(won(t.cash)), cell(won(t.total)));
-  root.append(h('section', { class: 'card' },
-    h('h2', {}, `주별헌금내역 · ${DEMO.WEEK}`),
-    h('div', { class: 'table-wrap' }, h('table', {},
-      h('tr', {}, h('th', {}, '헌금종류'), h('th', {}, '온라인'), h('th', {}, '현금'), h('th', {}, '총합(계좌입금+현금)')),
-      h('tr', {}, h('th', { colspan: '4', class: 'grp' }, '일반재정')),
-      w.general.map(line),
-      sumRow('일반재정 합계', w.generalTotal),
-      w.other.map(line),
-      sumRow('구분별 합계', w.grandTotal)))));
-
-  const r = buildingReport({
-    offerings: DEMO.weekRows, yearlyTotals: DEMO.yearlyTotals, campaigns: DEMO.campaigns,
-    buildingId: DEMO.cid('building'), retreatId: DEMO.cid('retreat'), weekDate: DEMO.WEEK,
-  });
-  const yearRows = (blk, suffix) => blk.byYear.map((y) =>
-    h('tr', {}, h('td', {}, `${y.year}' ${suffix}`), cell(won(y.total)), cell(won(y.online)), cell(won(y.cash))));
-  const row = (label, a, b, c) => h('tr', {}, h('td', {}, label), cell(a), cell(b ?? ''), cell(c ?? ''));
-  const head = (t) => h('tr', {}, h('th', { colspan: '4', class: 'grp' }, t));
-  const B = r.building, T = r.total, R = r.retreat;
-  root.append(h('section', { class: 'card' },
-    h('h2', {}, `건축헌금내역 · ${DEMO.WEEK}`),
-    h('p', { class: 'muted' }, '작정액은 사진의 값을 예시로 넣었습니다. 실제 프로그램에서는 비어 있고 나중에 입력합니다.'),
-    h('div', { class: 'table-wrap' }, h('table', {},
-      h('tr', {}, h('th', {}, '항목'), h('th', {}, '총합금액'), h('th', {}, '은행입금'), h('th', {}, '직접입금')),
-      head('건축헌금'),
-      row('작정액', won(B.pledge)),
-      row('현재 누계금액', won(B.cumulative.total), won(B.cumulative.online), won(B.cumulative.cash)),
-      row(`${String(B.thisYear.year).slice(2)}년 누계`, won(B.thisYear.total), won(B.thisYear.online), won(B.thisYear.cash)),
-      row('당주 건축헌금', won(B.week.total), won(B.week.online), won(B.week.cash)),
-      row('참여인원', `${B.participants}명`),
-      row('남은 금액', won(B.remaining)),
-      row('진행 비율', pct(B.progress)),
-      yearRows(B, '합계'),
-      head('전체 헌금'),
-      row('당주 헌금 전체', won(T.week.total), won(T.week.online), won(T.week.cash)),
-      row('참여인원', `${T.participants}명`),
-      yearRows(T, '합계'),
-      head('수양관 건축'),
-      row('전체 누계', won(R.cumulative.total)),
-      row('당주 수양관 건축헌금', won(R.week.total), won(R.week.online), won(R.week.cash)),
-      row('참여인원', `${R.participants}명`),
-      yearRows(R, '누계')))));
-}
-
 // ---------- 안내문자 미리보기 ----------
 async function renderSms(root) {
   const sel = h('select', {}, db.members.filter((m) => m.offering_no != null).map((m) => h('option', { value: String(m.id) }, `${m.name} (${m.offering_no}번)`)));
@@ -563,8 +733,8 @@ async function renderSms(root) {
   draw();
 }
 
+const PREVIEW_TABS_FIRST = [];
 const PREVIEW_TABS = [
-  { key: 'reports', label: '보고서 (미리보기)', roles: ['admin', 'clerk', 'viewer'], render: renderReports },
   { key: 'sms', label: '안내문자 (미리보기)', roles: ['admin', 'clerk'], render: renderSms },
 ];
 
@@ -574,6 +744,7 @@ roleSel.addEventListener('change', () => {
   db.profiles.find((p) => p.id === 'u1').role = roleSel.value;
   boot().catch(fail);
 });
+
 
 
 
@@ -658,10 +829,13 @@ document.querySelectorAll('.logout').forEach((b) =>
 
 // ---------- 탭 ----------
 const TABS = [
-  ...PREVIEW_TABS,
+  ...PREVIEW_TABS_FIRST,
+  { key: 'dashboard', label: '대시보드', roles: ['admin', 'clerk', 'viewer'], render: renderDashboard },
+  { key: 'settle', label: '정산', roles: ['admin', 'clerk', 'viewer'], render: renderSettlement },
   { key: 'members', label: '헌금번호·성도 검색', roles: ['admin', 'clerk', 'viewer'], render: renderMembers },
   { key: 'categories', label: '헌금 항목', roles: ['admin', 'clerk'], render: renderCategories },
   { key: 'users', label: '사용자 권한', roles: ['admin'], render: renderUsers },
+  ...PREVIEW_TABS,
 ];
 
 function renderTabs() {
@@ -811,6 +985,7 @@ async function renderUsers(root) {
       h('tr', {}, h('th', {}, '이메일'), h('th', {}, '역할'), h('th', {}, '가입일')), rows))));
 }
 
+setupReports({ h, won, sb });
 sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT') show('login'); });
 boot().catch(fail);
 

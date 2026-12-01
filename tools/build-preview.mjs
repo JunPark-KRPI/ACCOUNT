@@ -10,11 +10,14 @@ const must = (s, from, to) => {
 };
 
 const core = read('web/js/core.js').replace(/^export /gm, '');
+const reports = '(() => {\n' + read('web/js/reports.js').replace(/^import .*$/gm, '').replace(/^export /gm, '') +
+  '\nreturn { setupReports, renderDashboard, renderSettlement };\n})()';
 let app = read('web/js/app.js');
 app = app.replace(/^import .*$/gm, '');
 app = must(app, 'const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);', 'const sb = mockClient();');
 app = must(app, "const XLSX = await import('https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs');", 'const XLSX = await loadXLSX();');
-app = must(app, 'const TABS = [', 'const TABS = [\n  ...PREVIEW_TABS,');
+app = must(app, 'const TABS = [', 'const TABS = [\n  ...PREVIEW_TABS_FIRST,');
+app = must(app, '\n];\n\nfunction renderTabs', '\n  ...PREVIEW_TABS,\n];\n\nfunction renderTabs');
 const preview = read('tools/preview/preview.js');
 
 const demo = {
@@ -28,8 +31,6 @@ const css = read('web/css/style.css') + `
 .preview-bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 8px max(16px, 5vw);
   background: #fff4d6; color: #5c4400; font-size: 13px; border-bottom: 1px solid #ecd9a0; }
 .preview-bar select { width: auto; padding: 2px 6px; font-size: 13px; }
-tr.sum th, tr.sum td { background: #fff7c2; font-weight: 700; }
-th.grp { background: #e3ecdf; }
 pre.sms { white-space: pre-wrap; background: var(--head); padding: 12px; border-radius: 6px; font: 14px/1.6 inherit; margin: 0; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) { --bg: #14171d; --card: #1d222b; --text: #e7eaf0; --muted: #9aa4b5; --line: #343b48; --head: #262d38; }
@@ -65,6 +66,7 @@ window.__DEMO__.cid = (code) => window.__DEMO__.categories.find((c) => c.code ==
 <script type="module">
 {
 ${core}
+const { setupReports, renderDashboard, renderSettlement } = ${reports};
 ${preview}
 ${app}
 }

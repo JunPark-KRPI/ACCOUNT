@@ -134,6 +134,19 @@ test('참여인원: 성도 × 헌금일자 기준', () => {
   assert.equal(r.total.participants, 3);    // 전체 헌금도 같은 기준 (2번 성도는 29일 1회)
 });
 
+test('주별 합계 행 + 상세 행으로도 같은 결과 (DB 뷰 사용 시)', () => {
+  const agg = new Map();
+  for (const o of weekRows) {
+    const k = [o.week_date, o.category_id, o.channel].join('|');
+    agg.set(k, (agg.get(k) || 0) + o.amount);
+  }
+  const sums = [...agg].map(([k, amount]) => { const [week_date, c, channel] = k.split('|'); return { week_date, category_id: Number(c), channel, amount }; });
+  const args = { yearlyTotals, campaigns, buildingId: cid('building'), retreatId: cid('retreat'), weekDate: WEEK };
+  const a = buildingReport({ offerings: weekRows, ...args });
+  const b = buildingReport({ offerings: sums, weekDetail: weekRows, ...args });
+  assert.deepEqual(b, a);
+});
+
 test('보조 함수', () => {
   assert.equal(matchCategory(categories, ' 교회학교 후원회비 ').code, 'school');
   assert.equal(parseAmount('-'), 0);

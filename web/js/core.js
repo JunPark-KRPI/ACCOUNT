@@ -22,7 +22,7 @@ export function donorKey(o) {
  * - 같은 주라도 다른 날 또 내면 그날 몫으로 1 추가
  * 헌금일자(tx_date)가 없으면 집계 주일(week_date)을 쓴다.
  */
-function participantCount(rows) {
+export function participantCount(rows) {
   const s = new Set();
   for (const r of rows) {
     const k = donorKey(r);
@@ -86,7 +86,7 @@ export function yearTotal({ offerings, yearlyTotals, categoryId, year, asOf }) {
   return { year, total, online, cash };
 }
 
-function blockFor({ offerings, yearlyTotals, categoryId, weekDate, years }) {
+function blockFor({ offerings, weekDetail, yearlyTotals, categoryId, weekDate, years }) {
   const week = offerings.filter(
     (o) => o.week_date === weekDate && (categoryId == null || o.category_id === categoryId)
   );
@@ -102,7 +102,10 @@ function blockFor({ offerings, yearlyTotals, categoryId, weekDate, years }) {
   };
   return {
     week: { online: weekOnline, cash: weekCash, total: weekOnline + weekCash },
-    participants: participantCount(week),
+    // 합계는 주별 합계 행으로도 계산되지만, 참여인원은 성도별 상세 행이 있어야 한다
+    participants: participantCount(
+      (weekDetail || week).filter((o) => o.week_date === weekDate && (categoryId == null || o.category_id === categoryId))
+    ),
     byYear: [...byYear].sort((a, b) => b.year - a.year), // 보고서는 최근 연도가 위
     cumulative,
   };
@@ -112,17 +115,19 @@ const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from
 
 /**
  * 건축헌금내역 (건축 / 전체 헌금 / 수양관 3블록)
+ * @param opts.offerings  상세 행 또는 (week_date, category_id, channel, amount) 주별 합계 행
+ * @param opts.weekDetail 해당 주 성도별 상세 행 (참여인원용, offerings 가 합계 행일 때 필요)
  * @param opts.buildingId, opts.retreatId : 항목 id
  * @param opts.campaigns [{category_id, pledge_amount, goal_amount, start_year}]
  */
-export function buildingReport({ offerings, yearlyTotals, campaigns, buildingId, retreatId, weekDate }) {
+export function buildingReport({ offerings, weekDetail, yearlyTotals, campaigns, buildingId, retreatId, weekDate }) {
   const thisYear = yearOf(weekDate);
   const camp = (id) => campaigns.find((c) => c.category_id === id) || {};
   const bCamp = camp(buildingId);
   const rCamp = camp(retreatId);
 
   const building = blockFor({
-    offerings, yearlyTotals, categoryId: buildingId, weekDate,
+    offerings, weekDetail, yearlyTotals, categoryId: buildingId, weekDate,
     years: range(bCamp.start_year ?? thisYear, thisYear),
   });
   const pledge = bCamp.pledge_amount ?? null;
@@ -133,12 +138,12 @@ export function buildingReport({ offerings, yearlyTotals, campaigns, buildingId,
   building.progress = pledge ? building.cumulative.total / pledge : null;
 
   const total = blockFor({
-    offerings, yearlyTotals, categoryId: null, weekDate,
+    offerings, weekDetail, yearlyTotals, categoryId: null, weekDate,
     years: range(bCamp.start_year ?? thisYear, thisYear),
   });
 
   const retreat = blockFor({
-    offerings, yearlyTotals, categoryId: retreatId, weekDate,
+    offerings, weekDetail, yearlyTotals, categoryId: retreatId, weekDate,
     years: range(rCamp.start_year ?? thisYear, thisYear),
   });
   retreat.pledge = rCamp.pledge_amount ?? null;

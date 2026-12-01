@@ -1,6 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { parseOfferingNo } from './core.js';
+import { setupReports, renderDashboard, renderSettlement } from './reports.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const $ = (s) => document.querySelector(s);
@@ -81,6 +82,8 @@ document.querySelectorAll('.logout').forEach((b) =>
 
 // ---------- 탭 ----------
 const TABS = [
+  { key: 'dashboard', label: '대시보드', roles: ['admin', 'clerk', 'viewer'], render: renderDashboard },
+  { key: 'settle', label: '정산', roles: ['admin', 'clerk', 'viewer'], render: renderSettlement },
   { key: 'members', label: '헌금번호·성도 검색', roles: ['admin', 'clerk', 'viewer'], render: renderMembers },
   { key: 'categories', label: '헌금 항목', roles: ['admin', 'clerk'], render: renderCategories },
   { key: 'users', label: '사용자 권한', roles: ['admin'], render: renderUsers },
@@ -233,5 +236,6 @@ async function renderUsers(root) {
       h('tr', {}, h('th', {}, '이메일'), h('th', {}, '역할'), h('th', {}, '가입일')), rows))));
 }
 
+setupReports({ h, won, sb });
 sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT') show('login'); });
 boot().catch(fail);

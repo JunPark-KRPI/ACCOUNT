@@ -15,7 +15,36 @@ const db = {
     { id: 4, offering_no: null, name: '박소망', gender: 'M', phone: null },
   ],
   uploads: [],
+  offerings: [],
+  yearly_totals: [],
+  campaigns: DEMO.campaigns.map((c) => ({ ...c })),
 };
+{
+  // 11/29 주 + 가상의 지난주(11/22, 11/29의 약 90%) 상세 행
+  const prevWeek = '2026-11-22';
+  const prev = DEMO.weekRows.map((r) => ({ ...r, week_date: prevWeek, amount: Math.round((r.amount * 0.9) / 100) * 100 }));
+  const all = [...prev, ...DEMO.weekRows];
+  all.forEach((r, i) => db.offerings.push({ id: i + 1, tx_date: r.week_date, ...r }));
+  // 2026 이월 합계에서 지난주 몫을 빼서 11/29 누계가 사진과 같게 유지
+  const prevSum = (catId, ch) => prev.filter((r) => (catId == null || r.category_id === catId) && r.channel === ch).reduce((a, r) => a + r.amount, 0);
+  for (const y of DEMO.yearlyTotals) {
+    const t = { ...y };
+    if (t.year === 2026) {
+      const on = prevSum(t.category_id, 'online'), ca = prevSum(t.category_id, 'cash');
+      t.online_amount -= on; t.cash_amount -= ca; t.total_amount -= on + ca;
+    }
+    db.yearly_totals.push(t);
+  }
+  const agg = new Map();
+  for (const o of db.offerings) {
+    const k = [o.week_date, o.category_id, o.channel].join('|');
+    agg.set(k, (agg.get(k) || 0) + o.amount);
+  }
+  db.offering_week_sums = [...agg].map(([k, amount]) => {
+    const [week_date, c, channel] = k.split('|');
+    return { week_date, category_id: Number(c), channel, amount };
+  });
+}
 let seq = 1000;
 
 function mockClient() {
@@ -29,6 +58,7 @@ function mockClient() {
     ilike(c, p) { const s = p.replace(/%/g, ''); this.f.push((r) => String(r[c] ?? '').includes(s)); return this; }
     order(c) { this.ord = c; return this; }
     limit(n) { this.lim = n; return this; }
+    range(a, b) { this.rg = [a, b]; return this; }
     single() { this.one = true; return this; }
     update(p) { this.op = 'update'; this.p = p; return this; }
     insert(p) { this.op = 'insert'; this.p = p; return this; }
@@ -49,6 +79,7 @@ function mockClient() {
       let rows = T.filter(match);
       if (this.ord) rows = [...rows].sort((a, b) => (a[this.ord] > b[this.ord] ? 1 : a[this.ord] < b[this.ord] ? -1 : 0));
       if (this.lim) rows = rows.slice(0, this.lim);
+      if (this.rg) rows = rows.slice(this.rg[0], this.rg[1] + 1);
       rows = rows.map((r) => ({ ...r }));
       return { data: this.one ? rows[0] ?? null : rows, error: null };
     }
@@ -75,59 +106,6 @@ function loadXLSX() {
   });
 }
 
-// ---------- 보고서 미리보기 (2단계에서 실제 화면으로 옮길 내용) ----------
-const pct = (x) => (x == null ? '-' : (x * 100).toFixed(2) + '%');
-const cell = (v, cls = 'num') => h('td', { class: cls }, v);
-
-async function renderReports(root) {
-  const cats = db.categories.filter((c) => c.active !== false);
-  const w = weeklyReport(cats, DEMO.weekRows, DEMO.WEEK);
-  const line = (l) => h('tr', {}, h('td', {}, l.name), cell(won(l.online)), cell(won(l.cash)), cell(won(l.total)));
-  const sumRow = (label, t) => h('tr', { class: 'sum' }, h('th', {}, label), cell(won(t.online)), cell(won(t.cash)), cell(won(t.total)));
-  root.append(h('section', { class: 'card' },
-    h('h2', {}, `주별헌금내역 · ${DEMO.WEEK}`),
-    h('div', { class: 'table-wrap' }, h('table', {},
-      h('tr', {}, h('th', {}, '헌금종류'), h('th', {}, '온라인'), h('th', {}, '현금'), h('th', {}, '총합(계좌입금+현금)')),
-      h('tr', {}, h('th', { colspan: '4', class: 'grp' }, '일반재정')),
-      w.general.map(line),
-      sumRow('일반재정 합계', w.generalTotal),
-      w.other.map(line),
-      sumRow('구분별 합계', w.grandTotal)))));
-
-  const r = buildingReport({
-    offerings: DEMO.weekRows, yearlyTotals: DEMO.yearlyTotals, campaigns: DEMO.campaigns,
-    buildingId: DEMO.cid('building'), retreatId: DEMO.cid('retreat'), weekDate: DEMO.WEEK,
-  });
-  const yearRows = (blk, suffix) => blk.byYear.map((y) =>
-    h('tr', {}, h('td', {}, `${y.year}' ${suffix}`), cell(won(y.total)), cell(won(y.online)), cell(won(y.cash))));
-  const row = (label, a, b, c) => h('tr', {}, h('td', {}, label), cell(a), cell(b ?? ''), cell(c ?? ''));
-  const head = (t) => h('tr', {}, h('th', { colspan: '4', class: 'grp' }, t));
-  const B = r.building, T = r.total, R = r.retreat;
-  root.append(h('section', { class: 'card' },
-    h('h2', {}, `건축헌금내역 · ${DEMO.WEEK}`),
-    h('p', { class: 'muted' }, '작정액은 사진의 값을 예시로 넣었습니다. 실제 프로그램에서는 비어 있고 나중에 입력합니다.'),
-    h('div', { class: 'table-wrap' }, h('table', {},
-      h('tr', {}, h('th', {}, '항목'), h('th', {}, '총합금액'), h('th', {}, '은행입금'), h('th', {}, '직접입금')),
-      head('건축헌금'),
-      row('작정액', won(B.pledge)),
-      row('현재 누계금액', won(B.cumulative.total), won(B.cumulative.online), won(B.cumulative.cash)),
-      row(`${String(B.thisYear.year).slice(2)}년 누계`, won(B.thisYear.total), won(B.thisYear.online), won(B.thisYear.cash)),
-      row('당주 건축헌금', won(B.week.total), won(B.week.online), won(B.week.cash)),
-      row('참여인원', `${B.participants}명`),
-      row('남은 금액', won(B.remaining)),
-      row('진행 비율', pct(B.progress)),
-      yearRows(B, '합계'),
-      head('전체 헌금'),
-      row('당주 헌금 전체', won(T.week.total), won(T.week.online), won(T.week.cash)),
-      row('참여인원', `${T.participants}명`),
-      yearRows(T, '합계'),
-      head('수양관 건축'),
-      row('전체 누계', won(R.cumulative.total)),
-      row('당주 수양관 건축헌금', won(R.week.total), won(R.week.online), won(R.week.cash)),
-      row('참여인원', `${R.participants}명`),
-      yearRows(R, '누계')))));
-}
-
 // ---------- 안내문자 미리보기 ----------
 async function renderSms(root) {
   const sel = h('select', {}, db.members.filter((m) => m.offering_no != null).map((m) => h('option', { value: String(m.id) }, `${m.name} (${m.offering_no}번)`)));
@@ -141,8 +119,8 @@ async function renderSms(root) {
   draw();
 }
 
+const PREVIEW_TABS_FIRST = [];
 const PREVIEW_TABS = [
-  { key: 'reports', label: '보고서 (미리보기)', roles: ['admin', 'clerk', 'viewer'], render: renderReports },
   { key: 'sms', label: '안내문자 (미리보기)', roles: ['admin', 'clerk'], render: renderSms },
 ];
 

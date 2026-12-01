@@ -130,6 +130,13 @@ create table if not exists public.offerings (
 create index if not exists offerings_week_idx on public.offerings (week_date);
 create index if not exists offerings_member_idx on public.offerings (member_id);
 
+-- 주별 합계 (대시보드·보고서용). 상세 행 수천 건 대신 주×항목×구분 합계만 내려받는다.
+-- security_invoker: 조회하는 사람의 권한(RLS)이 그대로 적용됨
+create or replace view public.offering_week_sums with (security_invoker = true) as
+  select week_date, category_id, channel, sum(amount)::bigint as amount, count(*)::int as row_count
+  from public.offerings
+  group by week_date, category_id, channel;
+
 -- ---------------------------------------------------------------------
 -- 6. 건축/수양관 목표·작정
 -- ---------------------------------------------------------------------
